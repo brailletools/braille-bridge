@@ -52,6 +52,7 @@ test('every six-dot cell named in a mark is put back', () => {
 	}
 });
 
+test('marked text with invalid dot or character notation is rejected', () => {
 	for (const latex of ['1+\\text{[?]}', '1+\\text{[?U+0001]}', '\\text{[?651]}']) {
 		assert.throws(() => latex_to_nemeth(latex), /not supported/, latex);
 	}
