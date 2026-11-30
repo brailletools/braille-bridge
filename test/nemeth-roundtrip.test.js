@@ -65,3 +65,9 @@ test('a prime with nothing before it is rejected, not dropped', () => {
 test('scripts on any empty group are left scripts', () => {
 	for (const latex of ['{ }^2x', '{{}}^2x']) assert.equal(toBrf(latex), toBrf('{}^2x'), latex);
 });
+
+test('\\varkappa round-trips like the other Greek variants', () => {
+	const braille = latex_to_nemeth('\\varkappa+1');
+	assert.equal(braille.toLowerCase(), '.@k+1');
+	assert.equal(nemeth_to_latex(braille).trim(), '\\varkappa+1');
+});

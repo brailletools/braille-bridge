@@ -91,3 +91,12 @@ for (const format of ['latex', 'markdown']) {
 		assert.equal(doc.topLevelNodes.length, 3);
 	});
 }
+
+for (const format of ['latex', 'markdown']) {
+	test(`${format}: indentation typed after a paragraph break is kept`, async () => {
+		const { edit } = await editor('one two\n\nlast', format);
+		const result = await edit('one two', 'one\n\n  two');
+		assert.equal(result.nodeError, null);
+		assert.equal(result.brailleText, 'one\n\n  two\n\nlast');
+	});
+}

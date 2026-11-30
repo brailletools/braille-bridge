@@ -129,13 +129,16 @@ function splitPrintParagraphs(slice, displayGap) {
 	const displays = [...slice.matchAll(/(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$/g)].map((m) => [m.index, m.index + m[0].length]);
 	const paragraphs = [];
 	let start = 0;
-	for (const { 0: gap, index } of slice.matchAll(/\r?\n[ \t]*\r?\n\s*/g)) {
+	// The gap takes only whole blank lines, so the next paragraph keeps its indentation.
+	for (const { 0: gap, index } of slice.matchAll(/\r?\n(?:[ \t]*\r?\n)+/g)) {
 		if (displays.some(([from, to]) => index >= from && index < to)) continue;
-		if (displayGap && slice.startsWith('$$', index + gap.length)) continue;
+		if (displayGap && /^[ \t]*\$\$/.test(slice.slice(index + gap.length))) continue;
 		paragraphs.push({ start, text: slice.slice(start, index) });
 		start = index + gap.length;
 	}
-	paragraphs.push({ start, text: slice.slice(start) });
+	const last = slice.slice(start);
+	// Spaces alone after the last blank line are not a paragraph's indentation.
+	paragraphs.push({ start, text: last.trim() === '' ? '' : last });
 	return paragraphs;
 }
 
@@ -469,7 +472,8 @@ export class DualDocument {
 		if (printed.length > 1 || ranges.length > 1) {
 			// a break at the very start or end of the node leaves nothing to make a paragraph of
 			braille = ranges
-				.map(({ start, end }) => braille.slice(start, end).trim())
+				// drop blank lines and trailing space, but keep a paragraph's indentation
+				.map(({ start, end }) => braille.slice(start, end).replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd())
 				.filter(Boolean)
 				.join(separator);
 		}

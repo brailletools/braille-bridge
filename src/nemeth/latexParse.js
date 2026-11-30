@@ -71,7 +71,7 @@ const GREEK_LOWER = new Set(
 	)
 );
 const GREEK_UPPER = new Set('Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega'.split(' '));
-const GREEK_ALT = new Set(['varepsilon', 'vartheta', 'varphi', 'varpi', 'varrho', 'varsigma']);
+const GREEK_ALT = new Set(['varepsilon', 'vartheta', 'varphi', 'varpi', 'varrho', 'varsigma', 'varkappa']);
 
 const BIG = new Set(['sum', 'prod', 'int', 'iint', 'iiint', 'oint']);
 
