@@ -538,16 +538,18 @@ class Gen {
 	 */
 	big(n, sub, sup) {
 		const sign = { sum: '.,s', prod: '.,p', int: '!', iint: '!!', iiint: '!!!', oint: '!@$c]' }[n.name];
-		if ((sub || sup) && stackedLimits(n)) {
+		// an empty limit (`\sum_{}^n`) is no limit
+		const [lower, upper] = [sub, sup].map((limit) => limit?.length > 0);
+		if ((lower || upper) && stackedLimits(n)) {
 			this.resolve('content');
 			if (this.level !== '' && !this.out.endsWith(this.level)) this.raw(this.level);
 			this.raw('"' + sign);
-			if (sub) {
+			if (lower) {
 				this.raw('%');
 				this.seq(sub);
 				this.resolve('close');
 			}
-			if (sup) {
+			if (upper) {
 				this.raw('<');
 				this.seq(sup);
 				this.resolve('close');

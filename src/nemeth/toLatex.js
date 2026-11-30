@@ -500,11 +500,16 @@ class Parser {
 			const name = m && LIMIT_FUNCTIONS.has(m[0]) ? m[0] : null;
 			if (name) sign = [name, `\\${name}`];
 		}
-		if (!sign || s[j + sign[0].length] !== '%') return false;
+		if (!sign) return false;
 		const isFn = /^[a-z]/.test(sign[0]);
+		const at = j + sign[0].length;
+		// An upper limit alone starts at `<`, unless that begins a modifier such as a bar
+		// (a big operator only: functions are not read this way).
+		const upperOnly = !isFn && s[at] === '<' && !this.modifierAt(at);
+		if (s[at] !== '%' && !upperOnly) return false;
 		const rollback = this.checkpoint();
-		this.i = j + sign[0].length + 1;
-		const lower = this.seq(['<', ']'], base);
+		this.i = upperOnly ? at : at + 1;
+		const lower = upperOnly ? null : this.seq(['<', ']'], base);
 		let upper = null;
 		if (this.at('<')) {
 			this.i++;
@@ -519,7 +524,8 @@ class Parser {
 				return true;
 			}
 			const limits = sign[1] === '\\sum' || sign[1] === '\\prod' ? '' : '\\limits'; // sum/prod stack by default
-			out.unit(`${sign[1]}${limits}_{${lower}}${upper !== null ? `^{${upper}}` : ''}`);
+			const sub = lower !== null ? `_{${lower}}` : '';
+			out.unit(`${sign[1]}${limits}${sub}${upper !== null ? `^{${upper}}` : ''}`);
 			this.last = 'unit';
 			return true;
 		}
@@ -579,7 +585,7 @@ class Parser {
 		const rollback = this.checkpoint();
 		this.i++;
 		const upper = this.seq(['%', ')'], base);
-		if (this.at('%') && !this.readModifierPeek()) {
+		if (this.at('%') && !this.modifierAt()) {
 			this.i++;
 			const lower = this.seq([')'], base);
 			if (this.at(')')) {
@@ -592,8 +598,10 @@ class Parser {
 		rollback();
 		return false;
 	}
-	readModifierPeek() {
+	/** The modifier starting at `j`, without consuming it. */
+	modifierAt(j = this.i) {
 		const save = this.i;
+		this.i = j;
 		const m = this.readModifier();
 		this.i = save;
 		return m;
