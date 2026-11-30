@@ -188,7 +188,8 @@ class Parser {
 
 		while (this.i < s.length) {
 			if (out.atBase()) {
-				if (stops.some((st) => this.at(st))) break;
+				// `%''` is the vertical ellipsis, not a directly-under indicator
+				if (stops.some((st) => this.at(st) && !(st === '%' && this.at("%''")))) break;
 			}
 			const c = s[this.i];
 

@@ -11,7 +11,10 @@ const pairs = [
 	// 15: modified expression with only an upper limit
 	['\\sum^{n}a', '".,s<n]a'],
 	['\\prod^{n}a', '".,p<n]a'],
-	['\\int\\limits^{b}f', '"!<b]f']
+	['\\int\\limits^{b}f', '"!<b]f'],
+	['\\vdots', "%''"], // 25 directional ellipsis
+	['a\\vdots b', "a%''b"],
+	['(a\\vdots)', "(a%'')"], // `%` here is not the binomial's directly-under indicator
 ];
 
 for (const [latex, brf] of pairs) {

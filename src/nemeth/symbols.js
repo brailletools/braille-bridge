@@ -137,6 +137,7 @@ export const SYMBOLS = {
 
 	// --- ellipsis / dashes ---
 	"'''": { latex: '\\ldots' },
+	"%''": { latex: '\\vdots' }, // vertical ellipsis (Rule 25, directional ellipsis)
 	'----': { latex: '\\text{---}' },
 	'--': { latex: '\\text{--}' },
 
