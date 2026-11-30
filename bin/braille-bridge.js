@@ -133,14 +133,16 @@ function splitForLouTranslate(text) {
 	const counts = [];
 	for (const original of text.split('\n')) {
 		let n = 0;
-		let current = '';
+		// null until the first word: an empty first word means the line starts with a
+		// blank (the text after a typeform or math span), which must be kept.
+		let current = null;
 		// Words arrive separated by U+2800 (blank braille cell) once ASCII has been
 		// converted to Unicode braille, or by a plain space -- split on either. The
 		// separator itself is dropped at a chunk boundary and restored as ' ' on
 		// rejoin (same as lou_translate's own output for either blank).
 		for (const word of original.split(/[ \u2800]/)) {
-			const candidate = current === '' && n === 0 ? word : current + '\u2800' + word;
-			if (current !== '' && Buffer.byteLength(candidate) > MAX_LOU_LINE_BYTES) {
+			const candidate = current === null ? word : current + '\u2800' + word;
+			if (current && Buffer.byteLength(candidate) > MAX_LOU_LINE_BYTES) {
 				lines.push(current);
 				n++;
 				current = word;

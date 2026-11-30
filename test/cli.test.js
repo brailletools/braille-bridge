@@ -141,6 +141,18 @@ test('CLI back-translates a very long single-line paragraph without garbled frag
 	});
 });
 
+// Regression: the blank before the first word of a text run was dropped, so the text after a
+// typeform or math span was glued to it ("**chapter one**and").
+test('CLI keeps the spaces around typeform and Nemeth spans', (t) => {
+	if (!resolveLouTranslateOrNull()) return t.skip('lou_translate not installed');
+	const fixture = path.join(__dirname, 'fixtures/mixed-formatting.brf');
+	for (const format of ['markdown', 'latex']) {
+		const output = execFileSync('node', [cliPath, fixture, '--format', format], { encoding: 'utf8' });
+		assert.match(output, /chapter one(\*\*|\}) and /, `space after bold (${format})`);
+		assert.match(output, /\$ which is/, `space after math (${format})`);
+	}
+});
+
 test('CLI --line-paragraphs makes each BRF line its own paragraph (blank line between them in output)', () => {
 	withFixture('fixture-lines.brf', 'HELLO\nWORLD\n', (fixture) => {
 		const plain = execFileSync('node', [cliPath, fixture, '--braille-only'], { encoding: 'utf8' });
