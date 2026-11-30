@@ -55,3 +55,13 @@ test('other spellings of barred brackets', () => {
 test('a bar over a big operator is still a modifier, not an upper limit', () => {
 	assert.equal(nemeth_to_latex('".,s<:]'), '\\overline{\\sum}');
 });
+
+test('a prime with nothing before it is rejected, not dropped', () => {
+	for (const latex of ["{}'^2", "x{}'^2", "{}'", '{}^{\\prime}x', "{{}'}^2"]) {
+		assert.throws(() => latex_to_nemeth(latex), /a prime with nothing before it/, latex);
+	}
+});
+
+test('scripts on any empty group are left scripts', () => {
+	for (const latex of ['{ }^2x', '{{}}^2x']) assert.equal(toBrf(latex), toBrf('{}^2x'), latex);
+});

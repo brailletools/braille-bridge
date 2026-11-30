@@ -187,6 +187,8 @@ function joinBarredBrackets(toks) {
 	return out;
 }
 
+const isEmptyGroup = (n) => n.t === 'seqnode' && n.nodes.every(isEmptyGroup);
+
 class P {
 	constructor(src) {
 		this.toks = tokenize(src);
@@ -251,8 +253,13 @@ class P {
 		} else {
 			base = this.atom();
 			if (base === null) return null;
+			// `{ }^a` and `{{}}^a` are empty groups too
+			if (isEmptyGroup(base)) {
+				base = null;
+				hadEmptyGroup = true;
+			}
 			// `\int\limits_a^b` / `\sum\nolimits_a^b`: remember the placement of the limits
-			if (base.t === 'big') {
+			if (base?.t === 'big') {
 				let o = 0;
 				while (this.peek(o) && this.peek(o).k === 'ws') o++;
 				const lt = this.peek(o);
@@ -284,7 +291,11 @@ class P {
 			primes += sup.length;
 			sup = null;
 		}
-		if (primes) base = { t: 'seqnode', nodes: [base, { t: 'prime', n: primes }] };
+		if (primes) {
+			// `{}'` and `{}^\prime`: there is no symbol for the prime to belong to
+			if (hadEmptyGroup) throw new UnsupportedLatexError('a prime with nothing before it');
+			base = { t: 'seqnode', nodes: [base, { t: 'prime', n: primes }] };
+		}
 		if (!sub && !sup) {
 			if (hadEmptyGroup) return null;
 			return base;
