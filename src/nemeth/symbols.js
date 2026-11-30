@@ -158,6 +158,8 @@ export const GROUPS = {
 	'..)': '\\rangle ',
 	'@_(': '[\\![',
 	'@_)': ']\\!]',
+	'@_,(': '[\\![', // enlarged barred brackets (Rule 19)
+	'@_,)': ']\\!]',
 	'@,(': '[',
 	'@,)': ']',
 	// ceiling / floor (Rule 19 half-brackets, used for these in practice)

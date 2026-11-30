@@ -136,8 +136,8 @@ const TEXT_SYMBOLS = new Set(['¢', '---', '--']); // cent sign, long dash, dash
 // Control symbols that are literal characters.
 const LITERAL_CONTROL = { '{': '\\{', '}': '\\}', '|': '\\|', '%': '\\%', $: '\\$', '#': '\\#', '&': '\\&' };
 
-const OPEN = new Set(['(', '[', '\\{', '\\langle', '\\lfloor', '\\lceil', '\\lbrack']);
-const CLOSE = new Set([')', ']', '\\}', '\\rangle', '\\rfloor', '\\rceil', '\\rbrack']);
+const OPEN = new Set(['(', '[', '\\{', '\\langle', '\\lfloor', '\\lceil', '\\lbrack', '\\llbracket']);
+const CLOSE = new Set([')', ']', '\\}', '\\rangle', '\\rfloor', '\\rceil', '\\rbrack', '\\rrbracket']);
 
 /** Tokenize into commands, braces and single characters. */
 function tokenize(src) {
@@ -164,7 +164,27 @@ function tokenize(src) {
 			i++;
 		}
 	}
-	return toks;
+	return joinBarredBrackets(toks);
+}
+
+/** `[\![ ... ]\!]` is how barred (double) brackets are written without `\llbracket`. */
+function joinBarredBrackets(toks) {
+	const isCh = (t, v) => t?.k === 'ch' && t.v === v;
+	const doubled = (i, v) => isCh(toks[i], v) && toks[i + 1]?.k === 'ctl' && toks[i + 1].v === '!' && isCh(toks[i + 2], v);
+	const out = [];
+	let open = 0;
+	for (let i = 0; i < toks.length; i++) {
+		if (doubled(i, '[')) {
+			out.push({ k: 'cmd', v: 'llbracket' });
+			open++;
+			i += 2;
+		} else if (open > 0 && doubled(i, ']')) {
+			out.push({ k: 'cmd', v: 'rrbracket' });
+			open--;
+			i += 2;
+		} else out.push(toks[i]);
+	}
+	return out;
 }
 
 class P {
@@ -330,6 +350,7 @@ class P {
 		if (IGNORED.has(name)) return null;
 		if (SPACES.has(name)) return { t: 'space' };
 		if (name === 'left') return this.left();
+		if (name === 'llbracket') return this.group('\\llbracket');
 		if (name === 'frac' || name === 'dfrac' || name === 'tfrac') {
 			const n = this.arg();
 			const d = this.arg();

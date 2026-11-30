@@ -27,7 +27,8 @@ const pairs = [
 	['\\overset{\\overset{>}{>}}{>}', '.1.1.1'],
 	['\\overset{\\geq}{<}', '.1:"k'],
 	['\\underset{=}{\\geq}', '.1:.k'],
-	['\\overset{\\overset{=}{<}}{>}', '.k"k.1']
+	['\\overset{\\overset{=}{<}}{>}', '.k"k.1'],
+	['[\\![x]\\!]', '@_(x@_)'] // 19: barred brackets
 ];
 
 for (const [latex, brf] of pairs) {
@@ -39,6 +40,16 @@ for (const [latex, brf] of pairs) {
 
 test('an empty lower limit is left out', () => {
 	assert.equal(toBrf('\\sum^n_{}a'), '".,s<n]a');
+});
+
+test('other spellings of barred brackets', () => {
+	assert.equal(toBrf('\\llbracket x \\rrbracket'), '@_(x@_)');
+	// enlarged form (Rule 19)
+	assert.equal(toBrf('\\left\\llbracket x\\right\\rrbracket'), '@_,(x@_,)');
+	assert.equal(toBrf('\\left[\\![ x \\right]\\!]'), '@_,(x@_,)');
+	assert.equal(nemeth_to_latex('@_,(x@_,)'), '[\\![x]\\!]');
+	// a lone thin negative space between ordinary brackets still closes them one at a time
+	assert.equal(toBrf('[a[b]\\!]'), '@(a@(b@)@)');
 });
 
 test('a bar over a big operator is still a modifier, not an upper limit', () => {

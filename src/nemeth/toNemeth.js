@@ -98,10 +98,10 @@ for (const [k, v] of Object.entries(EXTRA)) INVERSE[k] = v;
 for (const k of ['+', '-']) INVERSE[k] = { braille: k };
 delete INVERSE[','];
 
-const OPEN = { '(': '(', '[': '@(', '\\{': '.(', '\\langle': '..(', '\\lfloor': '@;(', '\\lceil': '@^(', '\\lbrack': '@(' };
-const CLOSE = { ')': ')', ']': '@)', '\\}': '.)', '\\rangle': '..)', '\\rfloor': '@;)', '\\rceil': '@^)', '\\rbrack': '@)' };
-const ENLARGED_OPEN = { '(': ',(', '[': '@,(', '\\{': '.,(' };
-const ENLARGED_CLOSE = { ')': ',)', ']': '@,)', '\\}': '.,)' };
+const OPEN = { '(': '(', '[': '@(', '\\{': '.(', '\\langle': '..(', '\\lfloor': '@;(', '\\lceil': '@^(', '\\lbrack': '@(', '\\llbracket': '@_(' };
+const CLOSE = { ')': ')', ']': '@)', '\\}': '.)', '\\rangle': '..)', '\\rfloor': '@;)', '\\rceil': '@^)', '\\rbrack': '@)', '\\rrbracket': '@_)' };
+const ENLARGED_OPEN = { '(': ',(', '[': '@,(', '\\{': '.,(', '\\llbracket': '@_,(' };
+const ENLARGED_CLOSE = { ')': ',)', ']': '@,)', '\\}': '.,)', '\\rrbracket': '@_,)' };
 
 const GREEK_CELL = Object.fromEntries(Object.entries(GREEK).map(([cell, name]) => [name, cell]));
 // \varepsilon -> 'epsilon' (the parser strips the `var` prefix), mapped to its cell.
