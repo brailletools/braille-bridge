@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DualDocument, nemeth_display_lines } from '../src/index.js';
+import { DualDocument, braille2Ascii, lex, nemeth_display_lines } from '../src/index.js';
 import { paragraphRanges } from '../src/processFile.js';
 
 const identity = async (t) => t;
@@ -87,4 +87,23 @@ test('an edit that only touches one paragraph leaves the others (and their ids) 
 	const ids = doc.topLevelNodes.map((n) => n.docId);
 	await doc.applyBrailleEdit('one\n\ntwoo\n\nthree', 9);
 	assert.deepEqual(doc.topLevelNodes.map((n) => n.docId), ids);
+});
+
+// Regression: when the closing _: started a new line, the rest of that line was lost
+// ("_: by h&4" after a wrapped sum).
+// Text is "translated" back to lower-case braille ASCII, so liblouis is not needed.
+const ascii = async (text) => braille2Ascii(text).toLowerCase();
+const words = async (braille) => (await lex(braille).to_markdown('en-ueb-g2.ctb', ascii)).replace(/\s+/g, ' ').trim();
+
+test('text after a Nemeth terminator that starts a line is kept', async () => {
+	assert.match(await words(',a _% #3+4\n_: by h&4'), /\$\$ 3\+4\$\$ by h&4$/);
+});
+
+test('text after a terminator later in a continued math line is kept', async () => {
+	assert.match(await words(',a _% #3+\n#4 _: by h&4\nnext'), /\$ by h&4 next$/);
+});
+
+test('punctuation right after a wrapped terminator gets no space, and more math still parses', async () => {
+	assert.match(await words(',a _% #3+4\n_:4'), /\$\$ 4$/); // the space is display math's newline
+	assert.match(await words(',a _% #3\n_: & _% #4 _: d'), /& \$ ?4 ?\$ ?d$/);
 });
