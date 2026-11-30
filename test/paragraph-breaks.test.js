@@ -81,3 +81,13 @@ for (const format of ['latex', 'markdown']) {
 		assert.equal(doc.topLevelNodes.length, 1);
 	});
 }
+
+for (const format of ['latex', 'markdown']) {
+	test(`${format}: a paragraph break with CRLF line endings keeps both halves`, async () => {
+		const { doc, edit } = await editor('one two\n\nlast', format);
+		const result = await edit('one two', 'one\r\n\r\ntwo');
+		assert.equal(result.nodeError, null);
+		assert.equal(result.brailleText, 'one\n\ntwo\n\nlast');
+		assert.equal(doc.topLevelNodes.length, 3);
+	});
+}

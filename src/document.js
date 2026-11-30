@@ -129,7 +129,7 @@ function splitPrintParagraphs(slice, displayGap) {
 	const displays = [...slice.matchAll(/(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$/g)].map((m) => [m.index, m.index + m[0].length]);
 	const paragraphs = [];
 	let start = 0;
-	for (const { 0: gap, index } of slice.matchAll(/\n[ \t]*\n\s*/g)) {
+	for (const { 0: gap, index } of slice.matchAll(/\r?\n[ \t]*\r?\n\s*/g)) {
 		if (displays.some(([from, to]) => index >= from && index < to)) continue;
 		if (displayGap && slice.startsWith('$$', index + gap.length)) continue;
 		paragraphs.push({ start, text: slice.slice(start, index) });
@@ -141,7 +141,7 @@ function splitPrintParagraphs(slice, displayGap) {
 
 // to_latex()/to_markdown() put a blank line between the text of a paragraph and display math
 // that follows it, so in such a paragraph that blank line doesn't start a new one.
-const hasDisplayGap = (rendering) => /\S[ \t]*\n[ \t]*\n\s*\$\$/.test((rendering ?? '').trimEnd());
+const hasDisplayGap = (rendering) => /\S[ \t]*\r?\n[ \t]*\r?\n\s*\$\$/.test((rendering ?? '').trimEnd());
 
 const holdsMath = (node) => node.children.some((child) => child.token === tokens.NEMETH);
 
