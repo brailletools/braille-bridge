@@ -57,6 +57,7 @@ export function configure({ liblouisCapiUrl, liblouisEasyApiUrl, liblouisTablesU
 			capi:    liblouisCapiUrl,
 			easyapi: liblouisEasyApiUrl,
 		});
+		tableState = newTableState();
 		asyncLiblouis.setLogLevel(0);
 		if (liblouisTablesUrl) {
 			asyncLiblouis.enableOnDemandTableLoading(liblouisTablesUrl);
@@ -88,34 +89,59 @@ export function whenReady() {
 // Default liblouis table for back-translation if caller does not override
 const defaultTable = 'en-ueb-g2.ctb';
 
+// How long to wait for the liblouis worker. The first call for a table also loads it (with
+// on-demand loading, over the network), which takes far longer than a translation.
+const TRANSLATE_TIMEOUT_MS = 500;
+const TABLE_LOAD_TIMEOUT_MS = 30000;
+const newTableState = () => ({ loaded: new Set(), pending: 0 }); // pending: loads in progress
+let tableState = newTableState();
+
+// One request to the worker: `send(callback)` makes it, `name` is used in errors.
+async function callLiblouis(name, table, send) {
+	return await new Promise((resolve, reject) => {
+		const state = tableState; // configure() starts a new one along with a new worker
+		const loading = !state.loaded.has(table);
+		// a call queued behind a table load waits for that too
+		const limit = loading || state.pending > 0 ? TABLE_LOAD_TIMEOUT_MS : TRANSLATE_TIMEOUT_MS;
+		if (loading) state.pending++;
+		let pending = loading;
+		const settleLoad = () => {
+			if (pending) state.pending--;
+			pending = false;
+		};
+		const timeoutId = setTimeout(() => {
+			settleLoad();
+			reject(new Error(`${name} timeout after ${limit / 1000} seconds`));
+		}, limit);
+
+		try {
+			send((result) => {
+				clearTimeout(timeoutId);
+				settleLoad();
+				if (result === null || result === undefined) {
+					reject(new Error(`${name} returned null or undefined`));
+				} else {
+					// also after a timeout: a late answer shows the table has loaded
+					state.loaded.add(table);
+					resolve(result);
+				}
+			});
+		} catch (syncError) {
+			clearTimeout(timeoutId);
+			settleLoad();
+			reject(syncError);
+		}
+	});
+}
+
 // Default translate(unicodeBraille, table) backend: the liblouis WASM Easy API
 // configured via configure(). Callers with a different backend (e.g. tests, or
 // a non-browser translation source) pass their own translate function to
 // to_latex()/DualDocument.fromBraille() instead.
 async function defaultLiblouisTranslate(unicodeBraille, table) {
-	return await new Promise((resolve, reject) => {
-		const timeoutId = setTimeout(() => {
-			reject(new Error('backTranslateString timeout after .5 seconds'));
-		}, 500);
-
-		try {
-			asyncLiblouis.backTranslateString(
-				table,
-				unicodeBraille,
-				e => {
-					clearTimeout(timeoutId);
-					if (e === null || e === undefined) {
-						reject(new Error('backTranslateString returned null or undefined'));
-					} else {
-						resolve(e);
-					}
-				}
-			);
-		} catch (syncError) {
-			clearTimeout(timeoutId);
-			reject(syncError);
-		}
-	});
+	return await callLiblouis('backTranslateString', table, (callback) =>
+		asyncLiblouis.backTranslateString(table, unicodeBraille, callback)
+	);
 }
 
 // Unique within a single lex() call (reset at the top of lex()). Not stable across
@@ -124,35 +150,13 @@ async function defaultLiblouisTranslate(unicodeBraille, table) {
 let elementIdCounter = 0;
 
 // Forward liblouis translation (print text -> braille), the mirror of
-// defaultLiblouisTranslate's back-translation. Same worker, same promise/timeout
-// shape; only `backtranslate` flips to false. Used by DualDocument.applyLatexEdit
-// (document.js) to translate an edited prose (STRING/BOLD/ITALIC) node's LaTeX text
-// back into braille.
+// defaultLiblouisTranslate's back-translation; only the direction changes. Used by
+// DualDocument.applyLatexEdit (document.js) to translate an edited prose
+// (STRING/BOLD/ITALIC) node's LaTeX text back into braille.
 async function defaultLiblouisTranslateForward(text, table) {
-	return await new Promise((resolve, reject) => {
-		const timeoutId = setTimeout(() => {
-			reject(new Error('translateString timeout after .5 seconds'));
-		}, 500);
-
-		try {
-			asyncLiblouis.translateString(
-				table,
-				text,
-				false,
-				e => {
-					clearTimeout(timeoutId);
-					if (e === null || e === undefined) {
-						reject(new Error('translateString returned null or undefined'));
-					} else {
-						resolve(e);
-					}
-				}
-			);
-		} catch (syncError) {
-			clearTimeout(timeoutId);
-			reject(syncError);
-		}
-	});
+	return await callLiblouis('translateString', table, (callback) =>
+		asyncLiblouis.translateString(table, text, false, callback)
+	);
 }
 
 /**
