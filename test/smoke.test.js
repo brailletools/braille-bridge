@@ -10,12 +10,8 @@ test('ascii2Braille/braille2Ascii round-trip plain text', () => {
 });
 
 test('braille2Ascii does not leak the literal string "undefined" for unrecognized input', () => {
-	// Regression test: Abraham's UnicodeBraille.toBrailleAscii() returns the literal
-	// *string* "undefined" (not the JS value) for a line it can't back-translate —
-	// e.g. a raw, un-converted ASCII character left in what's supposed to be a
-	// Unicode-braille-only string. The old `?? line` fallback only catches JS
-	// null/undefined, so this string sentinel passed straight through as if it were
-	// real content, silently corrupting the document with the word "undefined".
+	// A line that is not Unicode braille (for example raw ASCII left in a braille pane) must
+	// come back unchanged, never as the word "undefined" written into the document.
 	const raw = '+'; // not a Unicode braille character
 	const result = braille2Ascii(raw);
 	assert.notEqual(result, 'undefined');
