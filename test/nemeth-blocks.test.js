@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { latex_to_nemeth, nemeth_display_lines, nemeth_to_latex } from '../src/index.js';
+import { ascii2Braille, latex_to_nemeth, nemeth_display_lines, nemeth_to_latex } from '../src/index.js';
 
 // Spec ex 25-61 (Rule 25.8): a 3x3 matrix with enlarged square brackets.
 test('matrix rows wrapped in enlarged brackets become one bmatrix (ex 25-61)', () => {
@@ -26,22 +26,34 @@ test('a lone bracketed line is not an array; ordinary lines stay one chunk each'
 });
 
 test('an unknown cell is marked where it occurs, naming its dots', () => {
-	assert.equal(nemeth_to_latex('#1+:#2'), '1+\\text{[unknown braille, dots 156]}2');
+	assert.equal(nemeth_to_latex('#1+:#2'), '1+\\text{[?156]}2');
 });
 
 test('a character that is not braille is marked by its code point', () => {
-	assert.equal(nemeth_to_latex('#1+\x01'), '1+\\text{[unknown character U+0001]}');
+	assert.equal(nemeth_to_latex('#1+\x01'), '1+\\text{[?U+0001]}');
 });
 
 test('an unfinished line is shown with a visible note, never guessed at', () => {
-	assert.match(nemeth_to_latex('?1/2'), /^\\frac\{1\}\{2\} \\text\{\[check: unterminated fraction\]\}$/);
+	assert.match(nemeth_to_latex('?1/2'), /^\\frac\{1\}\{2\} \\text\{\[\?\]\}$/);
 });
 
-test('a marked line cannot be converted back to braille', () => {
-	assert.throws(() => latex_to_nemeth(nemeth_to_latex('#1+\x01')), /not supported/);
+test('a marked cell is put back, so the rest of the expression can be edited', () => {
+	assert.equal(latex_to_nemeth(nemeth_to_latex('#1+:#2')), '#1+:2');
+	const edited = latex_to_nemeth('1+\\text{[?156]}3');
+	assert.equal(edited, '#1+:3');
+	assert.equal(nemeth_to_latex(edited), '1+\\text{[?156]}3');
 });
 
-test('the visible note never repeats raw braille cells', () => {
-	const out = nemeth_to_latex('?{#%&/2');
-	assert.doesNotMatch(out, /\[check: [^\]]*[{}#%&"]/);
+test('every six-dot cell named in a mark is put back', () => {
+	for (let bits = 1; bits < 64; bits++) {
+		const dots = [1, 2, 3, 4, 5, 6].filter((d) => bits & (1 << (d - 1))).join('');
+		const braille = latex_to_nemeth(`\\text{[?${dots}]}`);
+		assert.equal(ascii2Braille(braille), String.fromCharCode(0x2800 + bits), dots);
+	}
+});
+
+test('marked text with invalid dot or character notation is rejected', () => {
+	for (const latex of ['1+\\text{[?]}', '1+\\text{[?U+0001]}', '\\text{[?651]}']) {
+		assert.throws(() => latex_to_nemeth(latex), /not supported/, latex);
+	}
 });

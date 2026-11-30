@@ -27,6 +27,7 @@
 //
 // Anything not covered throws UnsupportedLatexError (see latexParse.js).
 
+import { braille2Ascii } from '../braille.js';
 import { parseLatex, UnsupportedLatexError } from './latexParse.js';
 import { SYMBOLS, GREEK, GREEK_ALT, LIMIT_FUNCTIONS } from './symbols.js';
 import { normalize } from './toLatex.js';
@@ -273,6 +274,10 @@ class Gen {
 				return this.sym(n.latex);
 			case 'space':
 				this.needSpace = this.out !== '';
+				return;
+			case 'cell':
+				this.resolve('content');
+				this.raw(braille2Ascii(String.fromCharCode(0x2800 + [...n.dots].reduce((bits, d) => bits | (1 << (d - 1)), 0))));
 				return;
 			case 'fact':
 				this.resolve('content');

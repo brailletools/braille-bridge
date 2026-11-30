@@ -19,7 +19,8 @@ import {
 	PARAGRAPH_SEPARATOR,
 	paragraphRanges,
 	normalizeAsciiBrailleAliases,
-	LINE_PARAGRAPH_SEPARATOR
+	LINE_PARAGRAPH_SEPARATOR,
+	wrapNemeth
 } from './processFile.js';
 import { latex_to_nemeth } from './brailleMap.js';
 import { latexProseToText } from './latexDocument.js';
@@ -121,6 +122,14 @@ function segmentMixedMathText(latexSlice) {
 	return segments;
 }
 
+const holdsMath = (node) => node.children.some((child) => child.token === tokens.NEMETH);
+
+// A dollar sign left over outside math is math still being typed. Translating it as text
+// would write the LaTeX into the braille, so report it and leave the braille alone.
+function requireClosedMath(prose) {
+	if (/(?<!\\)\$/.test(prose)) throw new Error('Unfinished math: a $ has no matching $.');
+}
+
 // Forward-translates a PARA node's latex text (or, from applyLatexEdit's partial-
 // update path, just a touched sub-range of one) into braille-ASCII — segments
 // prose vs inline/display math (see segmentMixedLatex's doc comment above) and
@@ -131,8 +140,9 @@ async function regenerateParaBraille(latexText, table, forward) {
 	const parts = [];
 	for (const segment of segmentMixedMathText(latexText)) {
 		if (segment.type === 'math') {
-			parts.push('_%' + latex_to_nemeth(segment.text) + '_:');
+			parts.push(wrapNemeth(latex_to_nemeth(segment.text)));
 		} else {
+			requireClosedMath(segment.text);
 			const prose = stripProseMarkup(segment.text);
 			if (prose === '') continue;
 			// liblouis's translateString(..., backtranslate=false) returns
@@ -168,12 +178,15 @@ function stripMarkdownMarkup(markdownSlice) {
 }
 
 // Markdown-pane mirror of regenerateParaBraille() above.
-async function regenerateParaBrailleFromMarkdown(markdownText, table, forward) {
+async function regenerateParaBrailleFromMarkdown(markdownText, table, forward, hasMath) {
 	const parts = [];
 	for (const segment of segmentMixedMathText(markdownText)) {
 		if (segment.type === 'math') {
-			parts.push('_%' + latex_to_nemeth(segment.text) + '_:');
+			parts.push(wrapNemeth(latex_to_nemeth(segment.text)));
 		} else {
+			// in Markdown a lone dollar sign is ordinary text, so only a paragraph that holds
+			// math is checked
+			if (hasMath) requireClosedMath(segment.text);
 			const prose = stripMarkdownMarkup(segment.text);
 			if (prose === '') continue;
 			parts.push(await forward(prose, table));
@@ -567,7 +580,7 @@ export class DualDocument {
 		try {
 			if (node.token === tokens.EQUATION) {
 				const mathBody = extractMathBody(latexSlice);
-				newBrailleForNode = '_%' + latex_to_nemeth(mathBody) + '_:';
+				newBrailleForNode = wrapNemeth(latex_to_nemeth(mathBody));
 			} else {
 				// node.latex and latexSlice are both node-relative (0-based at this
 				// node's own latex start), same coordinate space
@@ -588,6 +601,9 @@ export class DualDocument {
 				// out-of-range offset onto the nearest child and corrupt it.
 				const canSplice =
 					node.childRangesReliable === true &&
+					// child positions index this node's own rendering: use them only while
+					// the pane still holds exactly that, not what a user typed over it
+					node.latex === oldLatexText.slice(node.latexRange.start, node.latexRange.end) &&
 					children.length > 0 &&
 					oldChildRegionStart >= children[0].latexRange.start &&
 					oldChildRegionEnd <= children[children.length - 1].latexRange.end;
@@ -727,7 +743,7 @@ export class DualDocument {
 		try {
 			if (node.token === tokens.EQUATION) {
 				const mathBody = extractMathBody(markdownSlice);
-				newBrailleForNode = '_%' + latex_to_nemeth(mathBody) + '_:';
+				newBrailleForNode = wrapNemeth(latex_to_nemeth(mathBody));
 			} else {
 				const children = node.children;
 				const { prefixLen: childPrefixLen, suffixLen: childSuffixLen } = diffRegion(node.markdown, markdownSlice);
@@ -736,6 +752,9 @@ export class DualDocument {
 
 				const canSplice =
 					node.childRangesReliable === true &&
+					// child positions index this node's own rendering: use them only while
+					// the pane still holds exactly that, not what a user typed over it
+					node.markdown === oldMarkdownText.slice(node.markdownRange.start, node.markdownRange.end) &&
 					children.length > 0 &&
 					oldChildRegionStart >= children[0].markdownRange.start &&
 					oldChildRegionEnd <= children[children.length - 1].markdownRange.end;
@@ -755,7 +774,8 @@ export class DualDocument {
 					const newBrailleForChildRegion = await regenerateParaBrailleFromMarkdown(
 						newChildRegionMarkdown,
 						this.table,
-						forward
+						forward,
+						holdsMath(node)
 					);
 
 					const oldNodeBrailleText = this.brailleText.slice(node.brailleRange.start, node.brailleRange.end);
@@ -767,7 +787,7 @@ export class DualDocument {
 						oldNodeBrailleText.slice(childBrailleOldEnd);
 				} else {
 					const forward = this._translateForward || defaultTranslateForward;
-					newBrailleForNode = await regenerateParaBrailleFromMarkdown(markdownSlice, this.table, forward);
+					newBrailleForNode = await regenerateParaBrailleFromMarkdown(markdownSlice, this.table, forward, holdsMath(node));
 				}
 			}
 		} catch (error) {

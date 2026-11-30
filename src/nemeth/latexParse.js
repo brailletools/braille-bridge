@@ -395,8 +395,12 @@ class P {
 		let body = '';
 		let o = 1;
 		for (; this.peek(o)?.k === 'ch' && this.peek(o).v !== '}'; o++) body += this.peek(o).v;
-		if (this.peek(o)?.v !== '}' || !TEXT_SYMBOLS.has(body)) return null;
+		if (this.peek(o)?.v !== '}') return null;
+		// `\\text{[?156]}` marks a cell the Nemeth reader did not understand: put that cell back
+		const dots = /^\[\?(1?2?3?4?5?6?)\]$/.exec(body)?.[1];
+		if (!dots && !TEXT_SYMBOLS.has(body)) return null;
 		this.p += o + 1;
+		if (dots) return { t: 'cell', dots };
 		return { t: 'sym', latex: `\\text{${body}}` };
 	}
 

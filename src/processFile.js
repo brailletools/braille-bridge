@@ -504,7 +504,7 @@ class Element {
 					});
 				} else {
 					// Single line: inline math
-					this.add_latex('$' + nemeth_to_latex(this.value || '') + '$');
+					this.add_latex('$' + nemeth_to_latex(this.value || '').trim() + '$');
 				}
 				break; // inline math from Nemeth
 			}
@@ -595,7 +595,7 @@ class Element {
 						this.add_markdown('$$' + md + '$$\n');
 					});
 				} else {
-					this.add_markdown('$' + nemeth_to_latex(this.value || '') + '$');
+					this.add_markdown('$' + nemeth_to_latex(this.value || '').trim() + '$');
 				}
 				break;
 			}
@@ -1181,7 +1181,7 @@ function brailleTextOf(node) {
 		case tokens.EQUATION:
 			return node.children.map(brailleTextOf).join('');
 		case tokens.NEMETH:
-			return tokenStrings[tokens.NEMETHSTART] + node.get_value() + tokenStrings[tokens.NEMETHSTOP];
+			return wrapNemeth(node.get_value());
 		case tokens.BOLD:
 		case tokens.ITALIC:
 		case tokens.UNDERLINE: {
@@ -1192,6 +1192,18 @@ function brailleTextOf(node) {
 		default:
 			return node.get_value();
 	}
+}
+
+/**
+ * Puts the switch indicators around Nemeth braille written from print: `_% ... _:`, with the
+ * space after the opening indicator and before the terminator that Nemeth within UEB calls
+ * for. Math that already begins or ends with a space or line break (a matrix) gets no more.
+ * @param {string} math braille ASCII
+ */
+export function wrapNemeth(math) {
+	const before = /^\s/.test(math) ? '' : ' ';
+	const after = /\s$/.test(math) ? '' : ' ';
+	return tokenStrings[tokens.NEMETHSTART] + before + math + after + tokenStrings[tokens.NEMETHSTOP];
 }
 
 // brailleTextOf() for lines-are-paragraphs mode: soft wraps become spaces so they can't

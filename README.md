@@ -166,9 +166,10 @@ binomials, grouping, function names, and the operator, comparison (with negation
 set and logic symbols in the code's symbol index.
 
 Nothing is guessed. A cell the parser does not understand appears where it occurs as
-`\text{[unknown braille, dots 56]}`; other problems, such as a fraction that is never closed, add
-`\text{[check: ...]}` after the line. Both are also reported with `console.warn`. Because these
-markers are text, `latex_to_nemeth()` refuses to convert them back.
+`\text{[?56]}` (its dot numbers); other problems, such as a fraction that is never closed, add
+`\text{[?]}` after the line. The details are reported with `console.warn`.
+`latex_to_nemeth()` turns a `\text{[?56]}` mark back into that cell, so the rest of the expression
+can still be edited; it refuses expressions holding any other mark.
 
 ### `nemeth_display_lines(str)`
 

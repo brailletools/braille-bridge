@@ -362,7 +362,7 @@ class Parser {
 			this.warn(`unrecognized Nemeth cell ${JSON.stringify(c)}`);
 			// A visible marker, naming the cell: the raw character may be a control or
 			// TeX-special character, and nothing should be guessed.
-			out.unit(`\\text{[unknown ${cellName(c)}]}`);
+			out.unit(`\\text{[?${cellName(c)}]}`);
 			this.i++;
 			this.last = 'unit';
 		}
