@@ -129,6 +129,8 @@ const IGNORED = new Set([
 ]);
 const SPACES = new Set([' ', 'quad', 'qquad', 'enspace']);
 
+const TEXT_SYMBOLS = new Set(['¢', '---', '--']); // cent sign, long dash, dash
+
 // Control symbols that are literal characters.
 const LITERAL_CONTROL = { '{': '\\{', '}': '\\}', '|': '\\|', '%': '\\%', $: '\\$', '#': '\\#', '&': '\\&' };
 
@@ -296,7 +298,12 @@ class P {
 			if (c === '!') return { t: 'fact' };
 			if (OPEN.has(c)) return this.group(c);
 			if (CLOSE.has(c)) return { t: 'sym', latex: c };
-			if ('+-=<>,.:|/*'.includes(c)) return { t: 'sym', latex: c };
+			if (c === ':' && this.peek()?.k === 'ch' && this.peek().v === ':') {
+				this.p++;
+				return { t: 'sym', latex: '::' };
+			}
+			if (c === '¢') return { t: 'sym', latex: '\\text{¢}' };
+			if ('+-=<>,.:|/*?'.includes(c)) return { t: 'sym', latex: c };
 			if (c === "'") return { t: 'prime', n: 1 };
 			if (c === '^' || c === '_') throw new UnsupportedLatexError('script with no base');
 			throw new UnsupportedLatexError(`character ${JSON.stringify(c)}`);
@@ -373,11 +380,25 @@ class P {
 			return { t: 'sym', latex: '\\not' + nxt.latex };
 		}
 		if (name === 'begin') return this.environment();
+		if (name === 'textcent') return { t: 'sym', latex: '\\text{¢}' };
 		if (name === 'text' || name === 'mbox' || name === 'textrm') {
+			const symbol = this.textSymbol();
+			if (symbol) return symbol;
 			throw new UnsupportedLatexError('\\' + name + ' (literary text inside math is not supported yet)');
 		}
 		if (name === 'prime') return { t: 'sym', latex: '\\prime' };
 		return { t: 'sym', latex: '\\' + name };
+	}
+
+	/** `\\text{...}` holding one of the few pieces of text that are Nemeth symbols. */
+	textSymbol() {
+		if (this.peek()?.v !== '{') return null;
+		let body = '';
+		let o = 1;
+		for (; this.peek(o)?.k === 'ch' && this.peek(o).v !== '}'; o++) body += this.peek(o).v;
+		if (this.peek(o)?.v !== '}' || !TEXT_SYMBOLS.has(body)) return null;
+		this.p += o + 1;
+		return { t: 'sym', latex: `\\text{${body}}` };
 	}
 
 	number(first) {

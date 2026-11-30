@@ -135,6 +135,8 @@ function fracDepthIn(nodes) {
 }
 const fracDepth = (n) => 1 + Math.max(fracDepthIn(n.n), fracDepthIn(n.d));
 const isIntegerNum = (n) => n && n.t === 'num' && /^\d+$/.test(n.v) && !n.style;
+const isBarredDigits = (n) => n.t === 'acc' && n.kind === 'bar' && flatten(n.body).length > 0 && flatten(n.body).every(isIntegerNum);
+const BARS = new Set(['|', '\\|']);
 
 class Gen {
 	constructor({ inArray = false } = {}) {
@@ -214,6 +216,21 @@ class Gen {
 				this.raw(braille);
 				this.needSpace = true;
 				i = j - 1;
+				continue;
+			}
+			// 24.1.g: a decimal point before barred digits or a blank is followed by `"`
+			if (n.t === 'sym' && n.latex === '.' && next && (isBarredDigits(next) || (next.t === 'sym' && next.latex === '\\text{---}'))) {
+				this.resolve('content');
+				if (this.atWordStart()) this.raw('#');
+				this.raw('."');
+				if (next.t === 'acc') {
+					this.seq(next.body);
+					this.resolve('close');
+					this.raw('<:]');
+				} else {
+					this.raw(INVERSE[next.latex].braille);
+				}
+				i++;
 				continue;
 			}
 			// mixed number: integer immediately followed by a numeric fraction
@@ -375,7 +392,15 @@ class Gen {
 			return;
 		}
 		this.resolve('content');
-		this.raw(entry.braille);
+		if (BARS.has(latex)) this.bar(entry.braille);
+		else this.raw(entry.braille);
+	}
+
+	/** 24.1.i: adjacent vertical bars are separated, or two single bars would read as a double one. */
+	bar(braille) {
+		if (this.barEnd === this.out.length) this.raw('"');
+		this.raw(braille);
+		this.barEnd = this.out.length;
 	}
 
 	// ----- compound comparison signs (21.9, 21.11, 21.5) -----
@@ -462,13 +487,14 @@ class Gen {
 			close = CLOSE[n.close];
 		}
 		if (open === undefined || close === undefined) throw new UnsupportedLatexError(`delimiter ${n.open} ${n.close}`);
+		const delimiter = (braille) => (braille.startsWith('\\') ? this.bar(braille) : this.raw(braille));
 		this.resolve('content');
-		this.raw(open);
+		delimiter(open);
 		this.depth++;
 		this.seq(n.body);
 		this.depth--;
 		this.resolve('close');
-		this.raw(close);
+		delimiter(close);
 	}
 
 	/** 15.2: modified expressions. */

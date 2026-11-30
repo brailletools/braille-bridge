@@ -29,6 +29,7 @@ export const SYMBOLS = {
 	'_*': { latex: '\\backslash' },
 	'@%': { latex: '\\wedge' }, // logical product
 	'@+': { latex: '\\vee' }, // logical sum
+	'@+:': { latex: '\\veebar' }, // exclusive or (logical sum with a bar under it)
 	'.%': { latex: '\\cap' }, // intersection
 	'.+': { latex: '\\cup' }, // union
 	'.*': { latex: '\\circ' }, // hollow dot
@@ -59,6 +60,7 @@ export const SYMBOLS = {
 	'@:@:': { latex: '\\approx', rel: true },
 	'@::': { latex: '\\simeq', rel: true },
 	'"1': { latex: ':', rel: true }, // ratio
+	';2': { latex: '::', rel: true }, // proportion
 	'_=': { latex: '\\propto', rel: true },
 	'$l': { latex: '\\parallel', rel: true },
 	'$p': { latex: '\\perp', rel: true },
@@ -97,7 +99,7 @@ export const SYMBOLS = {
 	'@0': { latex: '\\%' },
 	'@00': { latex: '\\permil' },
 	'@s': { latex: '\\$' },
-	'@c': { latex: '\\textcent' },
+	'@c': { latex: '\\text{¢}' }, // \textcent is not usable in math mode everywhere
 	'@,a': { latex: '\\AA' },
 	'.$': { latex: '\\nabla' },
 	'.#': { latex: '\\#' },
@@ -129,6 +131,9 @@ export const SYMBOLS = {
 	'$d': { latex: '\\diamond' },
 	'$s': { latex: '\\star' },
 	'$q': { latex: '\\square' },
+
+	// --- omission (general omission sign, printed as a question mark) ---
+	'=': { latex: '?' },
 
 	// --- ellipsis / dashes ---
 	"'''": { latex: '\\ldots' },
