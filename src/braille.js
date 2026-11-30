@@ -53,17 +53,16 @@ export function braille2Ascii(text) {
 }
 
 /**
- * Names a braille ASCII character the way a braille reader would ("dots 56"), or by code point
- * if it is not a braille cell.
+ * The short name of a character in a "not understood" marker: the dot numbers of a braille ASCII
+ * character ("156"), or the code point ("U+0001") if it is not a braille cell.
  * @param {string} char
  * @returns {string}
  */
 export function cellName(char) {
 	const cell = ASCII_CELL.get(char);
 	if (!cell || cell === BLANK) {
-		return `character U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+		return `U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
 	}
 	const bits = cell.charCodeAt(0) - 0x2800;
-	const dots = [1, 2, 3, 4, 5, 6].filter((dot) => bits & (1 << (dot - 1))).join('');
-	return `braille, dots ${dots}`;
+	return [1, 2, 3, 4, 5, 6].filter((dot) => bits & (1 << (dot - 1))).join('');
 }

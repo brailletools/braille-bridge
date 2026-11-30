@@ -41,8 +41,8 @@ export function nemeth_display_lines(text) {
 
 /**
  * Converts Nemeth Braille (ASCII), one line at a time, to LaTeX math. Nothing is guessed: a
- * cell that is not understood appears in the output as `\\text{[unknown braille, dots ...]}`,
- * any other problem adds `\\text{[check: ...]}`, and both are reported with console.warn.
+ * cell that is not understood appears in the output as `\\text{[?156]}` (its dot numbers), any
+ * other problem adds `\\text{[?]}`, and the details are reported with console.warn.
  * @param {string} text
  * @returns {string}
  */
@@ -57,9 +57,8 @@ export function nemeth_to_latex(text) {
 			if (warnings.length === 0) return latex;
 			console.warn(`[nemeth_to_latex] could not fully translate ${JSON.stringify(line)}: ${warnings.join('; ')}`);
 			// unrecognized cells are already marked where they occur
-			const unmarked = warnings.filter((warning) => !warning.startsWith('unrecognized'));
-			// the position detail, "(at ...)", quotes raw cells that TeX may not accept
-			return latex + unmarked.map((warning) => ` \\text{[check: ${warning.replace(/ \(at .*$/s, '')}]}`).join('');
+			const other = warnings.some((warning) => !warning.startsWith('unrecognized'));
+			return other ? `${latex} \\text{[?]}` : latex;
 		})
 		.join('\n');
 }
