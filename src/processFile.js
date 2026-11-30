@@ -855,9 +855,12 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 
 		const lines = para.split('\n');
 		lines.forEach((line, lineIndex) => {
+			// The part of this line that is outside Nemeth math carried over from earlier lines.
+			let rest = line;
 			// For NEMETH content, don't split by spaces - preserve them
 			if (currentToken.token === tokens.NEMETH) {
-				for (let i = 0; i < line.length; i++) {
+				let i = 0;
+				for (; i < line.length && currentToken.token === tokens.NEMETH; i++) {
 					const firsttwo = line.substring(i, i + 2);
 					const marker = MARKERS[firsttwo];
 					// Only NEMETHSTART/STOP are recognized inside Nemeth content (to
@@ -876,9 +879,13 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 					}
 					currentToken.add_character(line[i]);
 				}
-			} else {
+				// Once the math closes, whatever follows on this line is ordinary text.
+				rest = line.slice(i);
+				if (currentToken.token !== tokens.NEMETH) pendingSpace = rest.startsWith(' ');
+			}
+			if (currentToken.token !== tokens.NEMETH) {
 				// For non-NEMETH content, use word-based processing
-				const words = line.split(' ').filter(Boolean);
+				const words = rest.split(' ').filter(Boolean);
 				words.forEach((word) => {
 					if (!word) return;
 
