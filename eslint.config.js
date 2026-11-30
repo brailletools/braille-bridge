@@ -4,7 +4,7 @@ import globals from 'globals';
 export default [
     js.configs.recommended,
     {
-        ignores: ['node_modules/', 'src/abraham.min.js'],
+        ignores: ['node_modules/'],
     },
     {
         files: ['src/**/*.js'],

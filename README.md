@@ -163,8 +163,12 @@ Translation is done by a parser written from the [BANA 2022 Nemeth Code](https:/
 typeforms, simple/complex/hypercomplex/mixed fractions, superscripts and subscripts (including
 simultaneous and left scripts), radicals, modified expressions (bars, vectors, hats, ...),
 binomials, grouping, function names, and the operator, comparison (with negation), arrow, shape,
-set and logic symbols in the code's symbol index. If a line contains something the native parser
-does not recognize yet, that line alone falls back to Abraham, so coverage never gets worse.
+set and logic symbols in the code's symbol index.
+
+Nothing is guessed. A cell the parser does not understand appears where it occurs as
+`\text{[unknown braille, dots 56]}`; other problems, such as a fraction that is never closed, add
+`\text{[check: ...]}` after the line. Both are also reported with `console.warn`. Because these
+markers are text, `latex_to_nemeth()` refuses to convert them back.
 
 ### `nemeth_display_lines(str)`
 
@@ -172,7 +176,7 @@ Split a multi-line Nemeth block into display-math chunks. Consecutive rows wrapp
 brackets or bars become one `bmatrix`/`pmatrix`/`vmatrix`/`Vmatrix` (Nemeth rule 25.8); every other
 line is one chunk.
 
-### `latex_to_nemeth(str, options?)`
+### `latex_to_nemeth(str)`
 
 The reverse of `nemeth_to_latex()`: converts a LaTeX math expression (no surrounding
 `$`/`$$` delimiters) to Nemeth Braille (ASCII, uppercase letters). Unlike `nemeth_to_latex()`,
@@ -180,7 +184,7 @@ this does **not** tolerate incomplete/unbalanced LaTeX and does **not** fall bac
 input through unchanged — it throws on invalid input **or on LaTeX it does not support yet**,
 so callers can distinguish "no translation available" from "here's a (possibly wrong) result."
 
-It is written from the Nemeth Code's rules (not Abraham): level indicators and baseline returns,
+It is written from the Nemeth Code's rules: level indicators and baseline returns,
 numeric-indicator placement, the English-letter indicator and its exemptions, fraction depth,
 mixed numbers, modifiers and limits (`"lim%x $o #0]`), radicals, binomials, typeforms, spacing around
 functions/operations/comparisons, matrices, and the line environments (`equation`, `align`,
@@ -191,10 +195,6 @@ layout the code prescribes.
 
 Not supported yet (throws): `\text{...}` words, `cases`/other environments, matrices inside
 a larger expression, `\cancel`, superposed and five-step-modified comparison signs, words inside math (`,'of`, `_'s`), and spatial arithmetic.
-
-`options.engine: 'abraham'` selects the legacy Desmos translator. It is kept only for comparison:
-it silently emits plausible-looking garbage for LaTeX it does not know (e.g. `\begin{matrix}` becomes
-`BEGIN MATRIX...`).
 
 ### `translateForward(text, table?)`
 
@@ -366,5 +366,4 @@ Changes go through pull requests that must pass CI; releases are version tags on
 ## Credits
 
 - [The Nemeth Braille Code for Mathematics and Science Notation, 2022](https://brailleauthority.org/sites/default/files/2024-02/Nemeth_2022.pdf) (Braille Authority of North America) — the specification the native Nemeth ⇄ LaTeX translators are written from
-- [Abraham](https://www.desmos.com/api/v1.11/docs/abraham.html) (Desmos) — fallback for Nemeth → LaTeX lines the native parser does not cover yet
 - [liblouis](https://github.com/liblouis/liblouis.js) — Braille back-translation (LGPL v2.1+)

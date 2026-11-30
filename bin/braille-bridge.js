@@ -2,7 +2,7 @@
 // braille-bridge — Convert a BRF (ASCII Braille) file to LaTeX, Markdown, or any
 // Pandoc-supported format, from the command line.
 //
-// Nemeth math sections are converted via Abraham (pure JS, always available).
+// Nemeth math sections are converted by this package's own parser (pure JS, always available).
 // Text sections are back-translated via the system `lou_translate` binary if one
 // can be found (LOU_TRANSLATE_PATH env var, or already on PATH — resolved via
 // @brailletools/liblouis-env); otherwise they fall back to Unicode braille. This

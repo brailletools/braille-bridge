@@ -20,6 +20,7 @@
 // superscripts/subscripts (14.5), spatial arrangements (Rule 25), matrices/arrays,
 // chemistry/shape interiors (17.5+), Hebrew/Russian alphabets, transcriber's notes.
 
+import { cellName } from '../braille.js';
 import {
 	SYMBOLS as RAW_SYMBOLS,
 	GROUPS as RAW_GROUPS,
@@ -359,8 +360,9 @@ class Parser {
 
 			// ---- unknown ----
 			this.warn(`unrecognized Nemeth cell ${JSON.stringify(c)}`);
-			// Placeholder for the raw cell: it may be a control or TeX-special character.
-			out.unit(`\\text{[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]}`);
+			// A visible marker, naming the cell: the raw character may be a control or
+			// TeX-special character, and nothing should be guessed.
+			out.unit(`\\text{[unknown ${cellName(c)}]}`);
 			this.i++;
 			this.last = 'unit';
 		}

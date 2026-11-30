@@ -178,7 +178,7 @@ export async function translateForward(text, table = defaultTable) {
 // "^7", "._" ...) is spelled with the canonical byte, so without this a Nemeth
 // span written "\x7f%...\x7f:" was never recognized and its contents were
 // back-translated as text. Only the two aliases that can appear in a marker (or
-// in Nemeth content, where Abraham expects "^") are rewritten -- `{ | }` alias
+// in Nemeth content, which is written with "^") are rewritten -- `{ | }` alias
 // `[ \ ]`, which no marker uses, so they're left byte-for-byte alone.
 // Assumes standard ASCII-braille aliasing; not verified against NABCC, where some
 // of these bytes may carry different meanings. A strict 1-for-1 character

@@ -1,10 +1,9 @@
 // LaTeX math -> AST, for the LaTeX -> Nemeth direction.
 //
 // This parser is deliberately strict: any command or construct it does not know raises
-// an UnsupportedLatexError rather than being guessed at. (The Abraham translator this
-// replaces turned unknown LaTeX into plausible-looking garbage such as
-// "BEGIN MATRIX ..." or "XIN", which is worse than an error because it silently
-// corrupts the braille pane. Callers catch the error and leave the braille untouched.)
+// an UnsupportedLatexError rather than being guessed at: plausible-looking garbage is
+// worse than an error, because it silently corrupts the braille pane. Callers catch the
+// error and leave the braille untouched.
 //
 // Node shapes (all have `t`):
 //   num {v}   id {v, style}   greek {name, cap, alt}   fn {name}
