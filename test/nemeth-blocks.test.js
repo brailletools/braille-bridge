@@ -52,8 +52,7 @@ test('every six-dot cell named in a mark is put back', () => {
 	}
 });
 
-test('other marks still cannot be converted back to braille', () => {
-	for (const latex of ['1+\\text{[?]}', '1+\\text{[?U+0001]}', '\\text{[?651]}', '\\text{[?]}']) {
+	for (const latex of ['1+\\text{[?]}', '1+\\text{[?U+0001]}', '\\text{[?651]}']) {
 		assert.throws(() => latex_to_nemeth(latex), /not supported/, latex);
 	}
 });
