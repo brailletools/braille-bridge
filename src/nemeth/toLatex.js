@@ -76,6 +76,8 @@ const NEGATED = {
 };
 const PUNCTUATION = { 1: ',', 2: ';', 3: ':', 4: '.', 6: '!', 8: '?' };
 
+// Units whose abbreviation is printed with a period.
+const UNITS = new Set(['in', 'ft', 'yd', 'mi', 'oz', 'lb']);
 const isDigit = (c) => c >= '0' && c <= '9';
 const isLetter = (c) => c >= 'a' && c <= 'z';
 const isSpace = (c) => c === ' ' || c === '\t';
@@ -238,6 +240,15 @@ class Parser {
 				continue;
 			}
 
+			// ---- decimal point before the multipurpose indicator: `."18<:]` is .18 barred ----
+			const beforeDot = s[this.i - 1];
+			if (c === '.' && s[this.i + 1] === '"' && (!beforeDot || beforeDot === '#' || isDigit(beforeDot) || isSpace(beforeDot))) {
+				out.unit('.');
+				this.i++;
+				this.last = 'number';
+				continue;
+			}
+
 			// ---- numerals (3.1, 3.2) and numeric subscripts (14.6) ----
 			if (isDigit(c) || (c === '.' && isDigit(s[this.i + 1] || '') && !this.canScript && !this.spacedRelAt(this.i))) {
 				const num = this.number();
@@ -336,6 +347,13 @@ class Parser {
 				// stray termination indicator; consumed by the construct that opened it, so
 				// reaching here means there was none.
 				this.i++;
+				continue;
+			}
+
+			if (c === '/') {
+				out.unit('/'); // a fraction line with no open fraction, printed as a slash
+				this.i++;
+				this.last = 'op';
 				continue;
 			}
 
@@ -683,7 +701,8 @@ class Parser {
 						out.hasBase = false;
 						return true;
 					}
-					continue;
+					// vertical arrows are also used as logic operations, with no space before
+					if (!(k === '$%33o' || k === '$<33o')) continue;
 				}
 			}
 			if (k === "'''" && this.canScript && !sym.rel) {
@@ -797,6 +816,13 @@ class Parser {
 			let j = k;
 			while (isLetter(s[j] || '')) j++;
 			const run = s.slice(k, j);
+			// a unit abbreviation after a number: `#12 in4` is "12 in.", not i times n sub 4
+			if (UNITS.has(run) && /\d $/.test(s.slice(0, k)) && s[j] === '4' && (j + 1 >= s.length || isSpace(s[j + 1]))) {
+				this.i = j + 1;
+				out.unit(`${run}.`);
+				this.last = 'unit';
+				return true;
+			}
 			if (FUNCTION_NAMES.has(run)) {
 				this.i = j;
 				out.unit(FUNCTIONS.has(run) ? `\\${run}` : `\\operatorname{${run}}`);

@@ -95,3 +95,80 @@ test('both directions use the same limit functions', () => {
 	assert.deepEqual(nemethToLatexDetailed('"MAX%X $O #0] F(X)').warnings.length > 0, true, 'max has no stacked-limit form');
 	assert.doesNotMatch(latexToNemeth('\\max_{x} f(x)'), /%/);
 });
+
+// Examples that the reader could not translate, so the line fell back to the legacy engine and
+// came out garbled (or, for the cent sign, produced LaTeX that Pandoc cannot read).
+const FIXED_CASES = [
+	['2.1', '#1 FOOT .K #12 IN4', '1 foot = 12 in.', '#1FOOT .K #12IN_4'],
+	['2.3', '#22@C-9@C', '22\\text{¢}-9\\text{¢}'],
+	['3.5', '#6=4 .K #10', '6?4 = 10', '#6=4 .K #10'],
+	['3.5', '#2@*.26 .K ."----', '2\\times.26 = .\\text{---}', '#2@*.26 .K #."----'],
+	['4.1', '(Z/4)', '(z/4)', '(Z_/4)'],
+	['6.2', '#."18<:]', '.\\overline{18}'],
+	['9.2', '#3 "1 #4 ;2 #75 "1 #100', '3 : 4 :: 75 : 100'],
+	['11.10', 'P@+:Q', 'p\\veebar q'],
+	['11.10', 'P$%33O Q', 'p\\downarrow q', 'P $%33O Q']
+];
+
+for (const [ref, braille, latex, regenerated = braille] of FIXED_CASES) {
+	test(`nemeth.aphtech.org ${ref}: ${braille}`, () => {
+		const read = nemethToLatexDetailed(braille);
+		assert.deepEqual(read.warnings, [], 'no unrecognized cells');
+		assert.equal(read.latex, latex);
+		const back = latexToNemeth(latex).trim().toUpperCase();
+		assert.equal(back, regenerated);
+		// whatever braille we write must read back as the same print
+		assert.equal(nemethToLatexDetailed(back).latex.replace(/\s+/g, ''), latex.replace(/\s+/g, ''));
+	});
+}
+
+test('the cent sign can also be written \\textcent in LaTeX', () => {
+	assert.equal(latexToNemeth('16\\textcent').toUpperCase(), '#16@C');
+});
+
+test('"in4" is an abbreviation only after a number; elsewhere 4 is still a subscript', () => {
+	assert.equal(nemethToLatexDetailed('X4').latex, 'x_{4}');
+	assert.equal(nemethToLatexDetailed('IN4').latex, 'in_{4}');
+});
+
+// Nemeth Code 2022, 24.1.i: the multipurpose indicator separates adjacent vertical bars.
+// Without it two single bars are the same cells as one double bar.
+const BAR_CASES = [
+	['24-19', '\\X\\"\\Y\\', '|x||y|'],
+	['24-20', '\\\\X\\\\"\\\\Y\\\\', '\\|x\\|\\|y\\|'],
+	['nested', '\\"\\-2\\+\\3\\"\\', '||-2|+|3||'],
+	['double', '\\\\X\\\\', '\\|x\\|']
+];
+for (const [ref, braille, latex] of BAR_CASES) {
+	test(`adjacent vertical bars (${ref}): ${braille}`, () => {
+		assert.equal(latexToNemeth(latex).trim().toUpperCase(), braille);
+		const read = nemethToLatexDetailed(braille);
+		assert.deepEqual(read.warnings, []);
+		assert.equal(read.latex.replace(/\s+/g, ''), latex);
+	});
+}
+
+test('adjacent bars written with \\left and \\right are separated too', () => {
+	const braille = latexToNemeth('\\left|\\left|-2\\right|+\\left|3\\right|\\right|').toUpperCase();
+	assert.equal(braille, '\\"\\-2\\+\\3\\"\\');
+	assert.equal(nemethToLatexDetailed(braille).latex, '||-2|+|3||');
+});
+
+// 24.1.g: a decimal point before a bar or a blank is followed by the multipurpose
+// indicator, and stays a decimal point (not a period).
+const DECIMAL_CASES = [
+	['#."18<:]', '.\\overline{18}'],
+	['#."7128<:]', '.\\overline{7128}'],
+	['#0."18<:]', '0.\\overline{18}'],
+	['#3."2<:]', '3.\\overline{2}'],
+	['#."6<:]', '.\\overline{6}'],
+	['#."----', '.\\text{---}']
+];
+for (const [braille, latex] of DECIMAL_CASES) {
+	test(`decimal point before a bar or blank: ${braille}`, () => {
+		assert.equal(latexToNemeth(latex).trim().toUpperCase(), braille);
+		const read = nemethToLatexDetailed(braille);
+		assert.deepEqual(read.warnings, []);
+		assert.equal(read.latex, latex);
+	});
+}
