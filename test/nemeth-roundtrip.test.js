@@ -15,6 +15,14 @@ const pairs = [
 	['\\vdots', "%''"], // 25 directional ellipsis
 	['a\\vdots b', "a%''b"],
 	['(a\\vdots)', "(a%'')"], // `%` here is not the binomial's directly-under indicator
+	['\\dddot{x}', '"x<***]'], // ex 15-80
+	['\\overleftarrow{AB}', '",a,b<$[33]'], // ex 15-58
+	['\\underrightarrow{AB}', '",a,b%$o]'], // 15.12, contracted as in ex 15-57
+	['\\underset{\\sim}{x}', '"x%@:]'],
+	['\\underset{\\wedge}{x}', '"x%_<]'],
+	['\\underset{\\frown}{AB}', '",a,b%$a]'], // ex 15-54 with the directly-under indicator
+	['\\underset{\\smile}{AB}', '",a,b%$\']'], // ex 15-56
+	['\\overset{=}{x}', '"x<.k]']
 ];
 
 for (const [latex, brf] of pairs) {

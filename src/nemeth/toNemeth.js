@@ -29,7 +29,7 @@
 
 import { braille2Ascii } from '../braille.js';
 import { parseLatex, UnsupportedLatexError } from './latexParse.js';
-import { SYMBOLS, GREEK, GREEK_ALT, LIMIT_FUNCTIONS } from './symbols.js';
+import { SYMBOLS, GREEK, GREEK_ALT, LIMIT_FUNCTIONS, MODIFIERS } from './symbols.js';
 import { normalize } from './toLatex.js';
 
 // ---------- tables (inverted from symbols.js) ----------
@@ -108,7 +108,16 @@ const GREEK_CELL = Object.fromEntries(Object.entries(GREEK).map(([cell, name]) =
 const GREEK_ALT_CELL = Object.fromEntries(Object.entries(GREEK_ALT).map(([cell, cmd]) => [cmd.slice(4), cell]));
 
 const TYPEFORM = { bold: '_', italic: '.', script: '@', sans: ',.', barred: ',_' };
-const ACCENT = { bar: ':', hat: '_<', tilde: '@:', vec: '33@o', ray: '$o', line: '$[33o', arc: '$a', dot: '*', ddot: '**', ring: '.*' };
+const ACCENT = { bar: ':', hat: '_<', tilde: '@:', vec: '33@o', ray: '$o', line: '$[33o', arc: '$a', dot: '*', ddot: '**', dddot: '***', ring: '.*', leftray: '$[33' };
+// modifiers written directly under that have their own LaTeX command: bar and right arrow
+const UNDER_ACCENT = { ubar: ':', uray: '$o' };
+// `\underset{sign}{x}`: the sign's modifier, inverted from the Nemeth->LaTeX table
+const UNDERSET = Object.fromEntries(
+	Object.entries(MODIFIERS.under).flatMap(([cells, build]) => {
+		const sign = /^\\underset\{(\\[a-z]+)\}/.exec(build(''))?.[1];
+		return sign ? [[sign, normalize(cells)]] : [];
+	})
+);
 const NUMERIC_BASE_OK = new Set(['id', 'greek', 'fn']);
 
 const levelStr = (path) => (path === '' ? '"' : path);
@@ -409,24 +418,41 @@ class Gen {
 	}
 
 	// ----- compound comparison signs (21.9, 21.11, 21.5) -----
-	/** \\overset{a}{b} of two comparison signs (stacked), or \\underset{=}{R}. */
+	/**
+	 * \\overset{a}{b} of two comparison signs (stacked), or \\underset{=}{R}; otherwise `=` over,
+	 * or one of the UNDERSET signs under, an expression: a modified expression (15.2).
+	 */
 	compoundRel(n) {
-		const relOf = (nodes) => {
+		const only = (nodes) => {
 			const l = flatten(nodes);
-			if (l.length !== 1 || l[0].t !== 'sym') throw new UnsupportedLatexError('\\overset/\\underset on something other than a comparison sign');
-			const e = INVERSE[l[0].latex];
-			if (!e || !e.rel) throw new UnsupportedLatexError(`\\overset/\\underset on ${l[0].latex}`);
+			return l.length === 1 ? l[0] : null;
+		};
+		const isRel = (nodes) => {
+			const x = only(nodes);
+			if (x?.t === 'acc' && x.kind === 'ubar') return isRel(x.body);
+			return x?.t === 'stack' || x?.t === 'under' || (x?.t === 'sym' && !!INVERSE[x.latex]?.rel);
+		};
+		if (n.t === 'under' && !isRel(n.base)) {
+			const mod = UNDERSET[only(n.under)?.latex];
+			if (mod) return this.modified(n.base, '%', mod);
+		}
+		if (n.t === 'stack' && !isRel(n.bottom) && only(n.top)?.latex === '=') return this.modified(n.bottom, '<', INVERSE['='].braille);
+		// signs built from signs, as the Nemeth->LaTeX direction nests them (21.5-21.9)
+		const relOf = (nodes) => {
+			const x = only(nodes);
+			if (!x) throw new UnsupportedLatexError('\\overset/\\underset on something other than a comparison sign');
+			if (x.t === 'stack') return relOf(x.top) + relOf(x.bottom);
+			if (x.t === 'under') {
+				if (only(x.under)?.latex !== '=') throw new UnsupportedLatexError('\\underset with something other than "="');
+				return relOf(x.base) + INVERSE['='].braille;
+			}
+			if (x.t === 'acc' && x.kind === 'ubar') return relOf(x.body) + UNDER_ACCENT.ubar;
+			if (x.t !== 'sym') throw new UnsupportedLatexError('\\overset/\\underset on something other than a comparison sign');
+			const e = INVERSE[x.latex];
+			if (!e || !e.rel) throw new UnsupportedLatexError(`\\overset/\\underset on ${x.latex}`);
 			return e.braille;
 		};
-		let braille;
-		if (n.t === 'stack') braille = relOf(n.top) + relOf(n.bottom);
-		else {
-			const under = flatten(n.under);
-			if (!(under.length === 1 && under[0].t === 'sym' && under[0].latex === '=')) {
-				throw new UnsupportedLatexError('\\underset with something other than "="');
-			}
-			braille = relOf(n.base) + '.k';
-		}
+		const braille = relOf([n]);
 		this.needSpaceBefore();
 		this.resolve('content');
 		this.raw(braille);
@@ -506,29 +532,34 @@ class Gen {
 	accent(n) {
 		const body = flatten(n.body);
 		const single = body.length === 1 && (body[0].t === 'id' || (body[0].t === 'num' && /^\.?\d$/.test(body[0].v)));
-		const under = n.kind === 'ubar';
-		if (under && body.length === 1 && body[0].t === 'sym' && INVERSE[body[0].latex]?.rel) {
+		const under = Object.hasOwn(UNDER_ACCENT, n.kind);
+		if (n.kind === 'ubar' && body.length === 1 && body[0].t === 'sym' && INVERSE[body[0].latex]?.rel) {
 			this.needSpaceBefore();
 			this.resolve('content');
 			this.raw(INVERSE[body[0].latex].braille + ':');
 			this.needSpace = true;
 			return;
 		}
-		const mod = under ? ':' : ACCENT[n.kind];
+		const mod = under ? UNDER_ACCENT[n.kind] : ACCENT[n.kind];
 		if (!mod) throw new UnsupportedLatexError(`accent ${n.kind}`);
-		if (single && (n.kind === 'bar' || under)) {
+		if (single && (n.kind === 'bar' || n.kind === 'ubar')) {
 			// contracted form: x: (bar over) / x%: (bar under)
 			this.node(body[0].t === 'num' ? { ...body[0] } : body[0].style ? body[0] : { ...body[0] });
 			this.resolve('content');
 			this.raw(under ? '%:' : ':');
 			return;
 		}
+		this.modified(n.body, under ? '%' : '<', mod);
+	}
+
+	/** The full form of a modified expression: `"expr<mod]` / `"expr%mod]`. */
+	modified(body, direction, mod) {
 		this.resolve('content');
 		if (this.level !== '' && !this.out.endsWith(this.level)) this.raw(this.level);
 		this.raw('"');
-		this.seq(n.body);
+		this.seq(body);
 		this.resolve('close');
-		this.raw((under ? '%' : '<') + mod + ']');
+		this.raw(direction + mod + ']');
 	}
 
 	/**

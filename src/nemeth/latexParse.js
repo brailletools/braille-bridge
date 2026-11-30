@@ -86,8 +86,11 @@ const ACCENTS = {
 	vec: 'vec',
 	overrightarrow: 'ray',
 	overleftrightarrow: 'line',
+	overleftarrow: 'leftray',
+	underrightarrow: 'uray',
 	dot: 'dot',
 	ddot: 'ddot',
+	dddot: 'dddot',
 	mathring: 'ring'
 };
 

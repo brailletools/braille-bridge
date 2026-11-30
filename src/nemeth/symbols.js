@@ -302,6 +302,7 @@ export const MODIFIERS = {
 		'@:': (x) => `\\underset{\\sim}{${x}}`,
 		'_<': (x) => `\\underset{\\wedge}{${x}}`,
 		'$33o': (x) => `\\underrightarrow{${x}}`,
+		$o: (x) => `\\underrightarrow{${x}}`, // contracted arrow (15.12)
 		$a: (x) => `\\underset{\\frown}{${x}}`,
 		"$'": (x) => `\\underset{\\smile}{${x}}`
 	}
