@@ -252,7 +252,9 @@ class Parser {
 			}
 
 			// ---- numerals (3.1, 3.2) and numeric subscripts (14.6) ----
-			if (isDigit(c) || (c === '.' && isDigit(s[this.i + 1] || '') && !this.canScript && !this.spacedRelAt(this.i))) {
+			// `.1` is also the sign ">", alone or at the start of a compound comparison sign
+			const decimal = c === '.' && isDigit(s[this.i + 1] || '') && !this.canScript;
+			if (isDigit(c) || (decimal && !this.spacedRelAt(this.i) && !this.compoundRelAt(this.i))) {
 				const num = this.number();
 				const numericSub = this.last === 'letter' || this.last === 'func' || this.last === 'prime';
 				if (!(this.last === 'letter' || this.last === 'func' || this.last === 'prime') && this.contractedBarAfterNumber(out, num)) {
@@ -631,15 +633,25 @@ class Parser {
 	 * thing must be space-delimited. Superposition (`a@b]`) is not supported.
 	 */
 	tryCompoundRel(out) {
+		const found = this.compoundRelAt(this.i);
+		if (!found) return false;
+		out.unit(found.latex);
+		out.hasBase = false;
+		this.i = found.end;
+		this.last = 'op';
+		return true;
+	}
+	/** The compound comparison sign starting at `start`: `{ latex, end }`, or null. */
+	compoundRelAt(start) {
 		const s = this.s;
-		if (!(this.i === 0 || isSpace(s[this.i - 1]))) return false;
+		if (!(start === 0 || isSpace(s[start - 1]))) return null;
 		const parts = []; // [latex, joinedBy]
-		let j = this.i;
+		let j = start;
 		let join = null;
 		let suffixed = false;
 		for (;;) {
 			const k = this.relKeyAt(j);
-			if (!k) return false;
+			if (!k) return null;
 			let latex = SYMBOLS[k].latex;
 			j += k.length;
 			if (s[j] === ':' ) {
@@ -660,16 +672,12 @@ class Parser {
 				join = 'v';
 			} else break;
 		}
-		if (!(j >= s.length || isSpace(s[j]))) return false;
-		if (parts.length === 1 && !suffixed) return false; // plain sign: normal path
+		if (!(j >= s.length || isSpace(s[j]))) return null;
+		if (parts.length === 1 && !suffixed) return null; // plain sign: normal path
 		// fold left to right: horizontal runs concatenate, vertical stacks overset
 		let latex = parts[0][0];
 		for (const [l, how] of parts.slice(1)) latex = how === 'h' ? `${latex}\\;${l}` : `\\overset{${latex}}{${l}}`;
-		out.unit(latex);
-		out.hasBase = false;
-		this.i = j;
-		this.last = 'op';
-		return true;
+		return { latex, end: j };
 	}
 
 	// ---------------- negation (21.1) ----------------

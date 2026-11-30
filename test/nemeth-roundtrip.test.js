@@ -22,7 +22,12 @@ const pairs = [
 	['\\underset{\\wedge}{x}', '"x%_<]'],
 	['\\underset{\\frown}{AB}', '",a,b%$a]'], // ex 15-54 with the directly-under indicator
 	['\\underset{\\smile}{AB}', '",a,b%$\']'], // ex 15-56
-	['\\overset{=}{x}', '"x<.k]']
+	['\\overset{=}{x}', '"x<.k]'],
+	['\\overset{>}{<}', '.1"k'], // 21.9: signs stacked, `>` is not a decimal here
+	['\\overset{\\overset{>}{>}}{>}', '.1.1.1'],
+	['\\overset{\\geq}{<}', '.1:"k'],
+	['\\underset{=}{\\geq}', '.1:.k'],
+	['\\overset{\\overset{=}{<}}{>}', '.k"k.1']
 ];
 
 for (const [latex, brf] of pairs) {
