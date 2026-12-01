@@ -63,6 +63,17 @@ function stripTrailingBlankLines(s) {
 	return s.replace(/\n+$/, '');
 }
 
+// A rendering doesn't show a braille paragraph's indentation, so an edit in the LaTeX or
+// Markdown pane can't have meant to remove it: put it back, unless the pane shows or has just
+// been given indentation of its own.
+function keepIndentation(newBraille, oldBraille, oldSlice, newSlice) {
+	const indent = oldBraille.match(/^[ \t]*/)[0];
+	if (!indent || /^[ \t]/.test(oldSlice) || /^(?:[ \t]*\r?\n)*[ \t]/.test(newSlice) || newBraille.trim() === '') {
+		return newBraille;
+	}
+	return newBraille.replace(/^((?:[ \t]*\r?\n)*)[ \t]*/, (_, blankLines) => blankLines + indent);
+}
+
 // A single-line equation's latex is `$...$`; a multi-line Nemeth block is one or
 // more `$$...$$\n` segments concatenated (see the NEMETH case of Element.to_latex()).
 // Only the single inline-math case is unwrapped here — multi-line equations aren't
@@ -728,6 +739,12 @@ export class DualDocument {
 					newBrailleForNode = await regenerate(latexSlice);
 				}
 			}
+			newBrailleForNode = keepIndentation(
+				newBrailleForNode,
+				this.brailleText.slice(node.brailleRange.start, node.brailleRange.end),
+				oldLatexText.slice(node.latexRange.start, node.latexRange.end),
+				latexSlice
+			);
 			replacement = await this._buildReplacement(node, newBrailleForNode, latexSlice, 'latex', displayGap);
 		} catch (error) {
 			node.status = 'error';
@@ -871,6 +888,12 @@ export class DualDocument {
 					newBrailleForNode = await regenerate(markdownSlice);
 				}
 			}
+			newBrailleForNode = keepIndentation(
+				newBrailleForNode,
+				this.brailleText.slice(node.brailleRange.start, node.brailleRange.end),
+				oldMarkdownText.slice(node.markdownRange.start, node.markdownRange.end),
+				markdownSlice
+			);
 			replacement = await this._buildReplacement(node, newBrailleForNode, markdownSlice, 'markdown', displayGap);
 		} catch (error) {
 			node.status = 'error';

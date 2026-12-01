@@ -100,3 +100,26 @@ for (const format of ['latex', 'markdown']) {
 		assert.equal(result.brailleText, 'one\n\n  two\n\nlast');
 	});
 }
+
+for (const format of ['latex', 'markdown']) {
+	test(`${format}: editing an indented paragraph keeps its indentation`, async () => {
+		const { edit } = await editor('one\n\n  two', format);
+		assert.equal((await edit('two', 'six')).brailleText, 'one\n\n  six');
+		assert.equal((await edit('six', 'ten')).brailleText, 'one\n\n  ten');
+	});
+
+	test(`${format}: splitting an indented paragraph leaves the indentation on the first part`, async () => {
+		const { edit } = await editor('  one two', format);
+		assert.equal((await edit('one two', 'one\n\ntwo')).brailleText, '  one\n\ntwo');
+	});
+
+	test(`${format}: an indented equation stays indented`, async () => {
+		const { edit } = await editor('one\n\n  _% #1+#2 _:', format);
+		assert.match((await edit('1+2', '1+3')).brailleText, /^one\n\n  _%/);
+	});
+
+	test(`${format}: indentation typed in the pane replaces the hidden indentation`, async () => {
+		const { edit } = await editor('one\n\n  two', format);
+		assert.equal((await edit('two', '    two')).brailleText, 'one\n\n    two');
+	});
+}
