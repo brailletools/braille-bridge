@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@brailletools/liblouis-env':
-        specifier: github:brailletools/liblouis-env#v0.1.1&path:/js/packages/node
-        version: https://codeload.github.com/brailletools/liblouis-env/tar.gz/b7de53e203eec2c59b42f3236636da0a4e2bf48a#path:/js/packages/node
+        specifier: github:brailletools/liblouis-env#v0.1.2&path:/js/packages/node
+        version: https://codeload.github.com/brailletools/liblouis-env/tar.gz/325807700ce2dd598d6dc51bfd864cab6f62b21c#path:/js/packages/node
       pandoc-wasm:
         specifier: ^1.1.0
         version: 1.1.0
@@ -30,9 +30,9 @@ packages:
   '@bjorn3/browser_wasi_shim@0.4.2':
     resolution: {integrity: sha512-/iHkCVUG3VbcbmEHn5iIUpIrh7a7WPiwZ3sHy4HZKZzBdSadwdddYDZAII2zBvQYV0Lfi8naZngPCN7WPHI/hA==}
 
-  '@brailletools/liblouis-env@https://codeload.github.com/brailletools/liblouis-env/tar.gz/b7de53e203eec2c59b42f3236636da0a4e2bf48a#path:/js/packages/node':
-    resolution: {path: /js/packages/node, tarball: https://codeload.github.com/brailletools/liblouis-env/tar.gz/b7de53e203eec2c59b42f3236636da0a4e2bf48a}
-    version: 0.1.0
+  '@brailletools/liblouis-env@https://codeload.github.com/brailletools/liblouis-env/tar.gz/325807700ce2dd598d6dc51bfd864cab6f62b21c#path:/js/packages/node':
+    resolution: {path: /js/packages/node, tarball: https://codeload.github.com/brailletools/liblouis-env/tar.gz/325807700ce2dd598d6dc51bfd864cab6f62b21c}
+    version: 0.1.2
     engines: {node: '>=18'}
     hasBin: true
 
@@ -387,7 +387,7 @@ snapshots:
 
   '@bjorn3/browser_wasi_shim@0.4.2': {}
 
-  '@brailletools/liblouis-env@https://codeload.github.com/brailletools/liblouis-env/tar.gz/b7de53e203eec2c59b42f3236636da0a4e2bf48a#path:/js/packages/node':
+  '@brailletools/liblouis-env@https://codeload.github.com/brailletools/liblouis-env/tar.gz/325807700ce2dd598d6dc51bfd864cab6f62b21c#path:/js/packages/node':
     dependencies:
       fflate: 0.8.3
 
