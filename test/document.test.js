@@ -231,7 +231,7 @@ test('applyLatexEdit on an empty paragraph (zero children) falls back to whole-n
 	assert.match(result.brailleText, /X/, 'the inserted character must appear somewhere in the regenerated braille');
 });
 
-test('applyLatexEdit falls back to whole-node regeneration when the edit lands in PARA-level glue outside every child\'s range (braille2latex#21)', async () => {
+test('applyLatexEdit on PARA-level glue outside every child\'s range keeps the untouched words (braille2latex#21)', async () => {
 	// Same "^7CAN^' DOG" fixture as the braille2latex#19 splice test above, but
 	// the edit lands past the last child's own latexRange -- in the trailing
 	// "\n\n" the PARA case of to_latex() appends *after* stamping children's
@@ -264,13 +264,10 @@ test('applyLatexEdit falls back to whole-node regeneration when the edit lands i
 	const result = await doc.applyLatexEdit(newLatex, insertAt + 1);
 
 	assert.equal(result.nodeError, null);
-	// Forward translation being called with the BOLD("CAN") content proves the
-	// whole node was regenerated, not just spliced around the DOG child --
-	// the opposite of the braille2latex#19 test's assertion above.
-	assert.ok(
-		forwardCalls.some(call => call.includes(ascii2Braille('CAN'))),
-		'falling back to whole-node regen must re-translate the earlier BOLD child too, not just DOG'
-	);
+	// The new text lands after the last word, and untouched braille is not re-translated.
+	assert.ok(result.brailleText.startsWith("^7CAN^' DOG"));
+	assert.match(result.brailleText, /Z/);
+	assert.ok(!forwardCalls.some((call) => call.includes(ascii2Braille('CAN'))));
 });
 
 test('applyLatexEdit on a mixed prose+equation paragraph translates each segment through the right pipeline', async () => {

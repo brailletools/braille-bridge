@@ -108,6 +108,14 @@ function joinWrapped(lines, i) {
  * @returns {string[]} LaTeX chunks (one `$$...$$` each); blank lines are dropped
  */
 export function nemethDisplayChunks(text, translate) {
+	return nemethDisplayChunkLines(text, translate).map((chunk) => chunk.latex);
+}
+
+/**
+ * nemethDisplayChunks() with the lines each chunk came from.
+ * @returns {{ latex: string, from: number, to: number }[]} `to` is exclusive
+ */
+export function nemethDisplayChunkLines(text, translate) {
 	const lines = text.split('\n');
 	const chunks = [];
 	for (let i = 0; i < lines.length; ) {
@@ -125,7 +133,7 @@ export function nemethDisplayChunks(text, translate) {
 				const table = splitColumns(rows)
 					.map((cells) => cells.map((c) => (c === '' ? '' : translate(c))).join(' & '))
 					.join(' \\\\ ');
-				chunks.push(`\\begin{${row.env}} ${table} \\end{${row.env}}`);
+				chunks.push({ latex: `\\begin{${row.env}} ${table} \\end{${row.env}}`, from: i, to: j });
 				i = j;
 				continue;
 			}
@@ -136,7 +144,7 @@ export function nemethDisplayChunks(text, translate) {
 		}
 		const { text: expression, next } = joinWrapped(lines, i);
 		const latex = translate(expression);
-		if (latex.trim() !== '') chunks.push(latex);
+		if (latex.trim() !== '') chunks.push({ latex, from: i, to: next });
 		i = next;
 	}
 	return chunks;

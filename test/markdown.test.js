@@ -87,7 +87,7 @@ test('fromMarkdown() on a plain paragraph eagerly populates latexText (fromBrail
 });
 
 test('fromMarkdown() never drops an unrecognized block-level construct (e.g. a heading) — translates it literally and flags it', async () => {
-	const doc = await makeMarkdownDoc('# A Heading\n\nplain text');
+	const doc = await makeMarkdownDoc('#### A Heading\n\nplain text');
 	assert.equal(doc.topLevelNodes.length, 2);
 	assert.equal(doc.errors.length, 1, 'exactly the heading paragraph should be flagged');
 	assert.equal(doc.errors[0].pane, 'markdown');
