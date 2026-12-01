@@ -100,13 +100,38 @@ Recognizes two families of inline markers:
 ### `fromMarkdown(text, { table?, translateForward?, linesAreParagraphs? })`
 
 The reverse direction: parses Markdown source into the same token tree shape `lex()`
-builds from braille, forward-translating recognized prose/bold/italic/math into
-braille-ASCII as it goes. Unrecognized Markdown constructs (headings, lists, tables,
-etc.) are never dropped — their raw source is translated like ordinary prose and the
-enclosing paragraph is flagged (see `DualDocument.errors` below). Used internally by
+builds from braille, forward-translating recognized prose, emphasis (`**bold**`,
+`*italic*`, `[underline]{.underline}`, nested in any combination), math and headings
+(`#`, `##`, `###`) into braille-ASCII as it goes. Backslash escapes (`\*`) are resolved.
+Unrecognized constructs (lists, tables, level 4+ headings, etc.) are never dropped — their
+raw source is translated like ordinary prose and the enclosing paragraph is flagged (see
+`DualDocument.errors` below). So is a heading that braille's layout can't show (see
+[Headings](#headings)), which is written as ordinary text. Used internally by
 `DualDocument.fromMarkdown()`. With `linesAreParagraphs`, the derived braille paragraphs are
 joined with a single newline (see `lex()`), and soft line wraps inside a Markdown paragraph
 become spaces so they can't be mistaken for paragraph breaks.
+
+### Headings
+
+Braille shows headings by layout alone. Following BANA *Braille Formats* (2016), on
+40-cell lines:
+
+| Level | Braille | LaTeX | Markdown |
+|---|---|---|---|
+| 1 | centered, at least 3 blank cells each side, blank lines around it (§4.4) | `\section*{}` | `#` |
+| 2 | blocked in cell 5, blank line before, text on the next line (§4.5) | `\subsection*{}` | `##` |
+| 3 | blocked in cell 7, after a blank line or a cell-5 heading (§4.6) | `\subsubsection*{}` | `###` |
+
+The same layouts are used for other things, so reading braille is deliberately conservative.
+A paragraph is read as holding a heading only if, in addition: the heading lines contain
+letters and no math, columns, guide dots or tabs; they don't end like a sentence (nor, for
+levels 2 and 3, a colon); a centered heading is at most 3 lines, balanced to within a cell;
+a level 2 or 3 heading is at most 2 lines, is followed by text beginning in cell 1 or 3, and
+the line break before that text was not forced by the 40-cell width (otherwise it is a
+paragraph with a cell-5 margin). Real headings that fail one of these tests stay ordinary
+text; loading never changes the braille. No headings are read or written with
+`linesAreParagraphs`. Level mapping assumes three print levels; extra centered levels
+(§4.2.1) can't be told apart.
 
 ### `wrapLatexDocument(body, { title?, author?, lang?, accessible? })`
 
@@ -134,7 +159,7 @@ title, with math exposed as MathML); `pdfstandard=ua-2` alone only *claims* conf
   braille-bridge itself emits (`$…$`, `$$…$$`, `\textbf`, `\textit`) works on both.
 - This produces the tags; it doesn't *validate* the PDF. Check the result with
   [veraPDF](https://verapdf.org/) or PAC before claiming conformance. The output is flat
-  paragraphs and math — braille-bridge doesn't emit headings or lists.
+  paragraphs and math — braille-bridge doesn't emit lists.
 
 **Long equations — `longEquations: 'wrap' | 'none'` (default `'wrap'`;
 CLI: `--no-break-equations`).** A plain `$$…$$` display never breaks,
@@ -256,6 +281,24 @@ doc.errors; // [{ nodeId, pane, label, range, brailleRange, message }, ...]
 `fromBraille()`/`fromMarkdown()` also take `{ linesAreParagraphs: true }` (see `lex()`); the
 choice sticks to the document for every later edit, and is readable as `doc.linesAreParagraphs`.
 To change it, build a new document from `doc.brailleText`.
+
+**What an edit in the LaTeX or Markdown pane keeps.** Braille for everything that was not
+changed — words, spacing, line breaks, indentation, math lines and typeform indicators —
+stays byte for byte; only new or changed text is translated. Formatting follows the pane:
+`\textbf`, `\textit`/`\emph`, `\underline` and the section commands (or `**`, `*`,
+`[...]{.underline}` and `#`) can be added, removed and nested. Newly added formatting is
+written with passage indicators. Each line of a multi-line Nemeth block can be edited, added
+or removed. An edit that can't be written — another LaTeX command, unbalanced braces,
+unfinished math or emphasis, formatting that braille can't show — leaves the braille
+unchanged and is listed in `errors`.
+
+A word shown with liblouis's mark for cells it can't translate (`\45/`, which includes the
+script and transcriber-defined typeform indicators) can be kept or deleted from these panes,
+but not changed.
+
+Limits: a word that is only partly formatted is translated in pieces, so its contractions may
+differ from a transcriber's; an edited equation is re-written by `latex_to_nemeth()`, and an
+edited matrix has all its rows re-written.
 
 `applyBrailleEdit`/`applyLatexEdit`/`applyMarkdownEdit` all only re-derive the top-level
 node(s) (paragraph or equation) actually touched by the edit, splice the result into the

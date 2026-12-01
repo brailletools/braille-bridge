@@ -76,12 +76,12 @@ export function escapeLatexProse(text) {
 }
 
 // What escapeLatexProse() produces, plus the markup this package wraps prose in
-// (\textbf{ \textit{ \underline{ ... }) and the bare `}` that closes it. An
+// (\textbf{ \textit{ \emph{ \underline{ ... }) and the bare `}` that closes it. An
 // escaped brace (`\}`) must be matched before a bare one, or the brace inside
 // it would be taken for the close of a wrapper.
 const PROSE_TOKEN = new RegExp(
 	[
-		String.raw`\\(?:text(?:bf|it)|underline)\{`,
+		String.raw`\\(?:text(?:bf|it)|emph|underline)\{`,
 		String.raw`\\text(?:backslash|asciicircum|asciitilde)\{\}`,
 		String.raw`\\[{}$&#_%]`,
 		String.raw`\}`
@@ -92,7 +92,7 @@ const PROSE_TEXT = { '\\textbackslash{}': '\\', '\\textasciicircum{}': '^', '\\t
 
 /**
  * The text a slice of LaTeX prose stands for: inverse of escapeLatexProse(), and
- * drops the \textbf{}/\textit{}/\underline{} wrappers (their content is kept).
+ * drops the \textbf{}/\textit{}/\emph{}/\underline{} wrappers (their content is kept).
  * @param {string} latex
  */
 export function latexProseToText(latex) {

@@ -56,7 +56,8 @@ for (const format of ['latex', 'markdown']) {
 		const { edit } = await editor('_% #1+#2 _:', format);
 		const result = await edit('$1+2$', '$1+2$\n\n$3$');
 		assert.equal(result.nodeError, null);
-		assert.equal(result.brailleText, '_% #1+2 _:\n\n_% #3 _:');
+		// the equation that wasn't edited keeps its braille
+		assert.equal(result.brailleText, '_% #1+#2 _:\n\n_% #3 _:');
 	});
 
 	test(`${format}: splitting a paragraph keeps math in the right half`, async () => {

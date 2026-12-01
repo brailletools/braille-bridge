@@ -1,6 +1,12 @@
 // @ts-nocheck
 import { nemeth_to_latex, nemeth_display_lines, latex_to_nemeth, ascii2Braille } from './brailleMap.js';
 import { escapeLatexProse } from './latexDocument.js';
+import { tokens } from './tokens.js';
+import { parseMarkdownProse } from './printMarkup.js';
+import { findHeadings, layoutHeading } from './headings.js';
+import { splitAtHeadings, joinHeadings, peelHeadings } from './printBlocks.js';
+
+export { tokens };
 
 let asyncLiblouis = null;
 let liblouisReadyPromise = null;
@@ -194,19 +200,6 @@ export function normalizeAsciiBrailleAliases(text) {
 	return text.replace(/[~\x7f]/g, ch => ASCII_BRAILLE_ALIASES[ch]);
 }
 
-export const tokens = {
-	ROOT: 'ROOT',
-	NEMETH: 'NEMETH',
-	NEMETHSTART: 'NEMETHSTART',
-	NEMETHSTOP: 'NEMETHSTOP',
-	EQUATION: 'EQUATION',
-	BOLD: 'BOLD',
-	ITALIC: 'ITALIC',
-	UNDERLINE: 'UNDERLINE',
-	STRING: 'STRING',
-	PARA: 'PARA'
-};
-
 const tokenStrings = {
 	[tokens.NEMETHSTART]: '_%',
 	[tokens.NEMETHSTOP]: '_:'
@@ -235,7 +228,7 @@ const SCOPE_SUFFIX = {
 // scope with an actual closing marker -- symbol/word auto-close, see applyMarker()).
 // Shared by MARKERS's construction below and by brailleTextOf() (fromMarkdown's
 // reverse direction), which always encodes imported spans as passage scope.
-function passageMarkers(typeform) {
+export function passageMarkers(typeform) {
 	const prefix = TYPEFORM_PREFIX[typeform];
 	return { open: prefix + SCOPE_SUFFIX.passageOpen, close: prefix + SCOPE_SUFFIX.passageClose };
 }
@@ -252,7 +245,7 @@ function passageMarkers(typeform) {
 // applyMarker()), and a passage-scope 'open'/'close' pair that behaves exactly
 // like NEMETHSTART/STOP, just keyed per typeform so only a passage-close of the
 // *same* typeform closes an open passage span.
-const MARKERS = {
+export const MARKERS = {
 	[tokenStrings[tokens.NEMETHSTART]]: { kind: 'open', span: tokens.NEMETH },
 	[tokenStrings[tokens.NEMETHSTOP]]: { kind: 'close', span: tokens.NEMETH }
 };
@@ -287,16 +280,27 @@ function applyMarker(currentToken, marker) {
 		case 'open':
 			if (currentToken.token === tokens.STRING) currentToken = currentToken.parent;
 			return { token: currentToken.push(marker.span), autoClose: null };
-		case 'close':
-			// Only closes a matching already-open span; a stray close marker with no
-			// matching open (e.g. "abc_:def" with no preceding "_%") is a no-op --
-			// currentToken can't be STRING here in well-formed input (an 'open'
-			// marker always closes STRING before opening, so by the time its matching
-			// 'close' arrives, currentToken is already the span, not STRING again),
-			// so STRING must NOT be closed for a stray marker that turns out not to
-			// match -- doing so would strand any further text in this word onto the
-			// PARA node's own (never-rendered) .value instead of the still-open STRING.
-			return { token: currentToken.token === marker.span ? currentToken.parent : currentToken, autoClose: null };
+		case 'close': {
+			// Closes the nearest matching open span. A stray close marker with no matching
+			// open (e.g. "abc_:def" with no preceding "_%") is a no-op: STRING must NOT be
+			// closed then, or further text in this word would be stranded on the PARA node's
+			// own (never-rendered) .value.
+			let open = currentToken;
+			const inside = []; // spans opened inside it and still open, outermost first
+			while (open.parent && open.token !== marker.span) {
+				if (TYPEFORM_PREFIX[open.token]) inside.unshift(open);
+				open = open.parent;
+			}
+			if (open.token !== marker.span) return { token: currentToken, autoClose: null };
+			// Typeforms may overlap: those still open carry on after this one has closed.
+			let token = open.parent;
+			const reopened = new Map();
+			for (const span of inside) {
+				token = token.push(span.token);
+				reopened.set(span, token);
+			}
+			return { token, autoClose: null, reopened };
+		}
 		case 'symbol':
 		case 'word':
 			if (currentToken.token === tokens.STRING) currentToken = currentToken.parent;
@@ -331,11 +335,28 @@ function findAutoCloseEnd(text, contentStart, kind) {
 // branches. Markdown's underline uses Pandoc's bracketed-span syntax
 // (`[text]{.underline}`) rather than raw `<u>` HTML, since it round-trips cleanly
 // through the pandoc-wasm pipeline already used for Word export.
+// Escapes the characters of back-translated text that this package would read as Markdown
+// markup (and that other Markdown readers would too).
+function escapeMarkdownProse(text, inUnderline) {
+	// (a backslash before a digit, as in liblouis's marks for unknown cells, is left alone)
+	const escaped = text.replace(/\\(?!\d)|[*$`]|^#(?=#*(?:\s|$))/g, '\\$&');
+	return inUnderline ? escaped.replace(/[[\]]/g, '\\$&') : escaped;
+}
+
+const insideUnderline = (element) =>
+	Boolean(element) && (element.token === tokens.UNDERLINE || insideUnderline(element.parent));
+
 const RENDER_SPEC = {
 	[tokens.BOLD]: { latex: ['\\textbf{', '}'], markdown: ['**', '**'] },
 	[tokens.ITALIC]: { latex: ['\\textit{', '}'], markdown: ['*', '*'] },
 	[tokens.UNDERLINE]: { latex: ['\\underline{', '}'], markdown: ['[', ']{.underline}'] }
 };
+
+// LaTeX and Markdown for headings of level 1 (centered), 2 (cell-5) and 3 (cell-7).
+export const HEADING_COMMANDS = { 1: 'section', 2: 'subsection', 3: 'subsubsection' };
+
+// The elements that hold running text.
+const isBlock = (element) => element.token === tokens.PARA || element.token === tokens.HEADING;
 
 class Element {
 	constructor(token, parent = null) {
@@ -370,12 +391,25 @@ class Element {
 		this.reset_markdown();
 	}
 
+	// A typeform span holds its text in .value until something is nested in it; from then on
+	// its text is held in STRING children, so that everything stays in order.
 	push(token) {
+		if (TYPEFORM_PREFIX[this.token] && this.value !== undefined) {
+			const string = new Element(tokens.STRING, this);
+			string.value = this.value;
+			this.value = undefined;
+			this.children.push(string);
+		}
 		this.children.push(new Element(token, this));
 		return this.children[this.children.length - 1];
 	}
 
 	add_character(char) {
+		if (TYPEFORM_PREFIX[this.token] && this.children.length > 0) {
+			const last = this.children[this.children.length - 1];
+			(last.token === tokens.STRING ? last : this.push(tokens.STRING)).add_character(char);
+			return;
+		}
 		if (this.value === undefined) this.value = '';
 		this.value += char;
 	}
@@ -486,6 +520,10 @@ class Element {
 						const startLen = this.latex.length;
 						this.add_latex(childLatex);
 						child.latexRange = { start: startLen, end: startLen + childLatex.length };
+						// a heading stands apart from what follows it
+						if (child.token === tokens.HEADING && child !== this.children[this.children.length - 1]) {
+							this.add_latex('\n\n');
+						}
 					} catch (error) {
 						console.error('[processFile] Error processing PARA child:', error.message, 'token:', child.token);
 						// Continue processing remaining children
@@ -541,6 +579,12 @@ class Element {
 				this.add_latex(close);
 				break;
 			}
+			case tokens.HEADING: {
+				let inner = '';
+				for (const child of this.children) inner += await child.to_latex(table, translate);
+				this.add_latex(`\\${HEADING_COMMANDS[this.level]}*{${inner.trim()}}`);
+				break;
+			}
 			case tokens.STRING:
 				if (this.value) this.add_latex(escapeLatexProse(await this.translate_value(table, translate)));
 				break;
@@ -583,6 +627,9 @@ class Element {
 						const startLen = this.markdown.length;
 						this.add_markdown(childMarkdown);
 						child.markdownRange = { start: startLen, end: startLen + childMarkdown.length };
+						if (child.token === tokens.HEADING && child !== this.children[this.children.length - 1]) {
+							this.add_markdown('\n\n');
+						}
 					} catch (error) {
 						console.error('[processFile] Error processing PARA child:', error.message, 'token:', child.token);
 					}
@@ -617,20 +664,33 @@ class Element {
 			case tokens.ITALIC:
 			case tokens.UNDERLINE: {
 				const [open, close] = RENDER_SPEC[this.token].markdown;
-				this.add_markdown(open);
-				if (this.value) this.add_markdown(await this.translate_value(table, translate));
+				let inner = this.value
+					? escapeMarkdownProse(await this.translate_value(table, translate), insideUnderline(this))
+					: '';
 				for (const child of this.children) {
 					try {
-						this.add_markdown(await child.to_markdown(table, translate));
+						inner += await child.to_markdown(table, translate);
 					} catch (error) {
 						console.error('[processFile] Error processing', this.token, 'child:', error.message, 'token:', child.token);
+						// Continue processing remaining children
 					}
 				}
-				this.add_markdown(close);
+				// emphasis can't begin or end with a space in Markdown
+				const [, before, body, after] = inner.match(/^(\s*)([\s\S]*?)(\s*)$/);
+				this.add_markdown(body === '' ? inner : before + open + body + close + after);
+				break;
+			}
+			case tokens.HEADING: {
+				let inner = '';
+				for (const child of this.children) inner += await child.to_markdown(table, translate);
+				// a `#` at the very end would be read as closing the heading
+				this.add_markdown(`${'#'.repeat(this.level)} ${inner.trim().replace(/(\s)#+$/, '$1\\$&'.slice(2))}`);
 				break;
 			}
 			case tokens.STRING:
-				if (this.value) this.add_markdown(await this.translate_value(table, translate));
+				if (this.value) {
+					this.add_markdown(escapeMarkdownProse(await this.translate_value(table, translate), insideUnderline(this)));
+				}
 				break;
 			default:
 				console.info('Unknown token: ' + this.token);
@@ -752,7 +812,8 @@ function computeTopLevelBrailleSpans(rawParaText) {
 		}
 
 		if (marker && marker.kind === 'close') {
-			if (stack[stack.length - 1] === marker.span) stack.pop(); // else: stray marker, no-op
+			const open = stack.lastIndexOf(marker.span);
+			if (open !== -1) stack.length = open; // else: stray marker, no-op
 			i += 2;
 			if (stack.length === 0) closeSpanIfOpen(i);
 			continue;
@@ -856,9 +917,19 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 		// with nothing but a separator between them) where there's no live node to
 		// receive it, and PARA's last child is used as a fallback instead.
 		let pendingSpace = false;
+		// Word-scope spans still to be closed, outermost first.
+		let wordScopes = [];
 
 		const lines = para.split('\n');
+		// Headings are told apart by their layout, which needs the blank lines around
+		// paragraphs (see headings.js).
+		const headings = linesAreParagraphs ? [] : findHeadings(lines);
 		lines.forEach((line, lineIndex) => {
+			const heading = headings.find((h) => h.from === lineIndex);
+			if (heading) {
+				currentToken = paraNode.push(tokens.HEADING);
+				currentToken.level = heading.level;
+			}
 			// The part of this line that is outside Nemeth math carried over from earlier lines.
 			let rest = line;
 			// For NEMETH content, don't split by spaces - preserve them
@@ -893,7 +964,7 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 				words.forEach((word) => {
 					if (!word) return;
 
-					if (currentToken.token === tokens.PARA) {
+					if (isBlock(currentToken)) {
 						const firsttwo = word.substring(0, 2);
 						// Only create a new STRING token if this word isn't itself a
 						// marker, and we're not already in one
@@ -916,18 +987,13 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 							currentToken.token === tokens.NEMETH
 						) {
 							currentToken.add_character(' ');
-						} else if (currentToken.token === tokens.PARA && currentToken.children.length > 0) {
-							currentToken.children[currentToken.children.length - 1].add_character(' ');
+						} else if (isBlock(currentToken) && currentToken.children.length > 0) {
+							const last = currentToken.children[currentToken.children.length - 1];
+							// a space after math is text, not part of the math
+							(last.token === tokens.NEMETH ? currentToken.push(tokens.STRING) : last).add_character(' ');
 						}
 						pendingSpace = false;
 					}
-
-					// How many word-scope spans were opened while processing this word
-					// (normally 0 or 1, but nested word-scope markers with nothing
-					// between them are possible) -- each needs exactly one auto-close
-					// pop once this word's characters are done, since word scope has no
-					// closing marker at all: it applies to exactly the next word.
-					let wordScopeDepth = 0;
 
 					for (let i = 0; i < word.length; i++) {
 						const firsttwo = word.substring(i, i + 2);
@@ -943,10 +1009,11 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 								? undefined
 								: rawMarker;
 						if (marker) {
-							const { token, autoClose } = applyMarker(currentToken, marker);
+							const { token, autoClose, reopened } = applyMarker(currentToken, marker);
 							currentToken = token;
+							if (reopened) wordScopes = wordScopes.map((span) => reopened.get(span) ?? span);
 							if (autoClose === 'word') {
-								wordScopeDepth++;
+								wordScopes.push(currentToken);
 								i++; // + auto = 2 (marker chars only; content follows normally)
 								continue;
 							}
@@ -965,15 +1032,19 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 						// characters of this same word still to come -- start a fresh
 						// STRING to receive them rather than silently writing into PARA's
 						// own (never-rendered) .value.
-						if (currentToken.token === tokens.PARA) {
+						if (isBlock(currentToken)) {
 							currentToken = currentToken.push(tokens.STRING);
 						}
 						currentToken.add_character(word[i]);
 					}
 
-					while (wordScopeDepth > 0) {
-						currentToken = currentToken.parent;
-						wordScopeDepth--;
+					// Word scope has no closing marker: it ends with its word (or, if math
+					// opened inside it, with the word in which the math closes).
+					if (wordScopes.length > 0 && currentToken.token !== tokens.NEMETH) {
+						for (let open = currentToken; open; open = open.parent) {
+							if (open === wordScopes[0]) currentToken = open.parent;
+						}
+						wordScopes = [];
 					}
 
 					pendingSpace = true;
@@ -993,6 +1064,13 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 				} else {
 					pendingSpace = true;
 				}
+			}
+
+			// nothing carries on past the end of a heading
+			if (headings.some((h) => h.to === lineIndex + 1)) {
+				currentToken = paraNode;
+				pendingSpace = false;
+				wordScopes = [];
 			}
 		});
 
@@ -1015,30 +1093,16 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 // this function actively forward-translates print text to braille-ASCII
 // while parsing, since Markdown is print text, not braille.
 
-// Same $...$/$$...$$ math delimiters segmentMixedLatex()/extractMathBody()
-// in document.js already recognize for LaTeX -- Pandoc's default Markdown
-// math extension uses identical syntax, so braille-bridge speaks one math
+// The same $...$/$$...$$ math delimiters the LaTeX pane uses -- Pandoc's default
+// Markdown math extension uses identical syntax, so braille-bridge speaks one math
 // delimiter dialect across both target formats.
 // Inline math may wrap onto a following line (never across a blank one), but then, as in
 // Pandoc, the `$`s must hug their content and the closing one can't precede a digit --
 // otherwise two dollar amounts on neighbouring lines would be read as math.
 const MARKDOWN_MATH_RE =
 	/\$\$([\s\S]*?)\$\$|\$([^$\n]*|(?!\s)(?:[^$\n]|\n(?!\n))*?(?<!\s)(?=\$(?!\d)))\$/g;
-
-// Bold/italic: **bold** / *italic*, the CommonMark/Pandoc-default emphasis
-// markers to_markdown() emits and this function expects back. Underscore
-// style (__bold__/_italic_) is intentionally not recognized here -- it falls
-// through to plain forward-translated text like any other unrecognized
-// construct, per the "never strip, just translate directly" policy below.
-// Known limitation, not attempted here: real CommonMark emphasis "flanking"
-// rules (to correctly tell `3 * 4 and 5 * 6` apart from actual italics) --
-// this uses a simpler greedy-earliest-match heuristic instead.
-const MARKDOWN_BOLD_RE = /\*\*([\s\S]+?)\*\*/;
-const MARKDOWN_ITALIC_RE = /\*([^*\n]+)\*/;
-// Underline: Pandoc's bracketed-span syntax, matching what to_markdown() emits
-// for UNDERLINE nodes (see RENDER_SPEC) -- not raw <u> HTML, since bracketed
-// spans round-trip cleanly through the pandoc-wasm pipeline.
-const MARKDOWN_UNDERLINE_RE = /\[([^\]\n]+)\]\{\.underline\}/;
+// The same, matching only where it is applied (see parseMarkdownProse()).
+const MARKDOWN_MATH_AT_RE = new RegExp(MARKDOWN_MATH_RE.source, 'y');
 
 // Block-level constructs this parser doesn't model structurally: headings,
 // lists, blockquotes, code fences/indented code, tables, horizontal rules,
@@ -1053,52 +1117,6 @@ const MARKDOWN_UNDERLINE_RE = /\[([^\]\n]+)\]\{\.underline\}/;
 const MARKDOWN_UNSUPPORTED_BLOCK_RE =
 	/^(#{1,6}\s|>|```|~~~|\s{4}\S|[-*+]\s|\d+\.\s|\|.*\|\s*$|-{3,}\s*$|\[\^[^\]]+\]:)/m;
 
-/**
- * Splits one paragraph's raw Markdown text into an ordered list of
- * { type: 'text'|'bold'|'italic'|'math', text } segments -- mirrors
- * segmentMixedLatex() in document.js, but for Markdown's emphasis/math
- * syntax instead of \textbf{}/\textit{}/LaTeX math. Only ever called on
- * paragraphs that already passed the MARKDOWN_UNSUPPORTED_BLOCK_RE check.
- */
-function segmentMarkdown(paraText) {
-	const segments = [];
-	let rest = paraText;
-	while (rest.length > 0) {
-		MARKDOWN_MATH_RE.lastIndex = 0;
-		const mathMatch = MARKDOWN_MATH_RE.exec(rest);
-		const boldMatch = MARKDOWN_BOLD_RE.exec(rest);
-		const italicMatch = MARKDOWN_ITALIC_RE.exec(rest);
-		const underlineMatch = MARKDOWN_UNDERLINE_RE.exec(rest);
-
-		// Pick whichever recognized span starts earliest. This also resolves the
-		// bold-vs-italic ambiguity for e.g. "**bold**": MARKDOWN_ITALIC_RE can
-		// match starting one character later (using the second '*' as its own
-		// opening delimiter), but the earlier-starting bold match always wins.
-		const candidates = [
-			mathMatch && { type: 'math', match: mathMatch },
-			boldMatch && { type: 'bold', match: boldMatch },
-			italicMatch && { type: 'italic', match: italicMatch },
-			underlineMatch && { type: 'underline', match: underlineMatch }
-		].filter(Boolean);
-
-		if (candidates.length === 0) {
-			segments.push({ type: 'text', text: rest });
-			break;
-		}
-
-		candidates.sort((a, b) => a.match.index - b.match.index);
-		const { type, match } = candidates[0];
-
-		if (match.index > 0) {
-			segments.push({ type: 'text', text: rest.slice(0, match.index) });
-		}
-		const body = type === 'math' ? (match[1] !== undefined ? match[1] : match[2]) : match[1];
-		segments.push({ type, text: body });
-		rest = rest.slice(match.index + match[0].length);
-	}
-	return segments;
-}
-
 // Flags a top-level node as needing attention without clobbering an earlier
 // flag from the same paragraph (first message wins). Errors/status are
 // tracked at top-level-node granularity throughout this package (see
@@ -1111,17 +1129,47 @@ function flagUnsupported(topLevelNode, message) {
 	topLevelNode.errorMessage = message;
 }
 
-// Maps segmentMarkdown()'s segment.type strings to Element tokens for the
-// typeform cases below.
-const MARKDOWN_SEGMENT_TOKEN = {
-	bold: tokens.BOLD,
-	italic: tokens.ITALIC,
-	underline: tokens.UNDERLINE
-};
+// Adds the elements for parsed Markdown (see printMarkup.js) to `parent`, translating the
+// text into braille. `top` is the paragraph, whose unrecognized math gets it flagged.
+async function addMarkdownNodes(parent, nodes, top, table, forward) {
+	for (const [index, node] of nodes.entries()) {
+		if (node.type === 'text') {
+			if (node.text.trim() === '') {
+				// Whitespace-only run. At the very start/end of the paragraph it's just
+				// padding, so drop it; otherwise it can be the only thing separating two
+				// words (e.g. "**bold** *italic*"), so keep it as a single space (a space is
+				// the same byte in braille ASCII, so no forward-translation is needed).
+				const edge = parent === top && (index === 0 || index === nodes.length - 1);
+				if (!edge) parent.push(tokens.STRING).set_value(' ');
+				continue;
+			}
+			parent.push(tokens.STRING).set_value(await forward(node.text, table));
+		} else if (node.type === 'math') {
+			const child = parent.push(tokens.NEMETH);
+			try {
+				child.set_value(latex_to_nemeth(node.body));
+			} catch (error) {
+				// Invalid/unbalanced math -- same "surface, don't corrupt" policy as
+				// the rest of this parser: fall back to translating the raw source
+				// (delimiters included) as plain text, flagged for the user.
+				child.token = tokens.STRING;
+				const dollars = node.display ? '$$' : '$';
+				child.set_value(await forward(dollars + node.body + dollars, table));
+				flagUnsupported(top, `Couldn't parse this as math (${error.message}) — shown as plain translated text.`);
+			}
+		} else {
+			const child = parent.push(node.type);
+			const [only] = node.children;
+			// a span of plain text holds it directly, as lex() builds it
+			if (node.children.length === 1 && only.type === 'text') child.set_value(await forward(only.text, table));
+			else await addMarkdownNodes(child, node.children, top, table, forward);
+		}
+	}
+}
 
-// Builds one PARA Element's children (STRING/BOLD/ITALIC/UNDERLINE/NEMETH, or a
-// single flagged literal child for unrecognized block-level markdown) from one
-// blank-line-separated chunk of Markdown source.
+// Builds one PARA Element's children (STRING/BOLD/ITALIC/UNDERLINE/NEMETH, nested as the
+// emphasis is, or a single flagged literal child for unrecognized block-level markdown)
+// from one blank-line-separated chunk of Markdown source.
 async function buildParaFromMarkdown(paraNode, paraSource, table, forward) {
 	// A line of math may well start with "+ " or "- ", which isn't a list item.
 	if (MARKDOWN_UNSUPPORTED_BLOCK_RE.test(paraSource.replace(MARKDOWN_MATH_RE, 'math'))) {
@@ -1134,39 +1182,8 @@ async function buildParaFromMarkdown(paraNode, paraSource, table, forward) {
 		return;
 	}
 
-	const segments = segmentMarkdown(paraSource);
-	for (const [index, segment] of segments.entries()) {
-		const text = segment.text;
-		if (segment.type === 'text') {
-			if (text.trim() === '') {
-				// Whitespace-only run. At the very start/end of the paragraph it's just
-				// padding, so drop it; BETWEEN two spans (e.g. "**bold** *italic*") it's
-				// the only thing separating the words, and dropping it glued them
-				// together in the braille. Keep it as a single space (a space is the
-				// same byte in braille ASCII, so no forward-translation is needed).
-				const isInterior = index > 0 && index < segments.length - 1;
-				if (isInterior) paraNode.push(tokens.STRING).set_value(' ');
-				continue;
-			}
-			const child = paraNode.push(tokens.STRING);
-			child.set_value(await forward(text, table));
-		} else if (MARKDOWN_SEGMENT_TOKEN[segment.type]) {
-			const child = paraNode.push(MARKDOWN_SEGMENT_TOKEN[segment.type]);
-			child.set_value(await forward(text, table));
-		} else if (segment.type === 'math') {
-			const child = paraNode.push(tokens.NEMETH);
-			try {
-				child.set_value(latex_to_nemeth(text));
-			} catch (error) {
-				// Invalid/unbalanced math -- same "surface, don't corrupt" policy as
-				// the rest of this parser: fall back to translating the raw source
-				// (delimiters included) as plain text, flagged for the user.
-				child.token = tokens.STRING;
-				child.set_value(await forward('$' + text + '$', table));
-				flagUnsupported(paraNode, `Couldn't parse this as math (${error.message}) — shown as plain translated text.`);
-			}
-		}
-	}
+	const nodes = parseMarkdownProse(paraSource, { mathRe: MARKDOWN_MATH_AT_RE, strict: false });
+	await addMarkdownNodes(paraNode, nodes, paraNode, table, forward);
 }
 
 // Reconstructs the flat, marker-based braille text (the same shape lex()
@@ -1190,7 +1207,7 @@ function brailleTextOf(node) {
 		case tokens.ITALIC:
 		case tokens.UNDERLINE: {
 			const { open, close } = passageMarkers(node.token);
-			return open + node.get_value() + close;
+			return open + node.get_value() + node.children.map(brailleTextOf).join('') + close;
 		}
 		case tokens.STRING:
 		default:
@@ -1210,15 +1227,60 @@ export function wrapNemeth(math) {
 	return tokenStrings[tokens.NEMETHSTART] + before + math + after + tokenStrings[tokens.NEMETHSTOP];
 }
 
+// brailleTextOf() for a paragraph, with its headings laid out on their own lines.
+function paragraphBrailleOf(node) {
+	const headings = node.children.filter((child) => child.token === tokens.HEADING);
+	if (headings.length === 0) return brailleTextOf(node);
+	const parts = headings.map((h) => layoutHeading(h.children.map(brailleTextOf).join(''), h.level));
+	const body = node.children.slice(headings.length).map(brailleTextOf).join('');
+	return (body === '' ? parts : [...parts, body]).join('\n');
+}
+
+// A heading that braille can't show as one (see headings.js) is kept as ordinary text, and
+// the paragraph flagged.
+function checkImportedHeadings(paraNode, linesAreParagraphs) {
+	let shown = [];
+	if (!linesAreParagraphs) {
+		try {
+			shown = findHeadings(paragraphBrailleOf(paraNode).split('\n'));
+		} catch {
+			shown = [];
+		}
+	}
+	const headings = paraNode.children.filter((child) => child.token === tokens.HEADING);
+	if (shown.length === headings.length && shown.every((h, i) => h.level === headings[i].level)) return;
+	const children = [];
+	paraNode.children.forEach((child) => {
+		const inner = child.token === tokens.HEADING ? child.children : [child];
+		for (const element of inner) {
+			element.parent = paraNode;
+			children.push(element);
+		}
+		if (child.token === tokens.HEADING && child !== paraNode.children[paraNode.children.length - 1]) {
+			const space = new Element(tokens.STRING, paraNode);
+			space.value = ' ';
+			children.push(space);
+		}
+	});
+	paraNode.children = children;
+	flagUnsupported(
+		paraNode,
+		linesAreParagraphs
+			? 'Headings are not written in braille when each line is a paragraph — shown as ordinary text.'
+			: "This heading can't be shown as one in braille (a level 2 or 3 heading needs short text and a paragraph after it) — shown as ordinary text."
+	);
+}
+
 // brailleTextOf() for lines-are-paragraphs mode: soft wraps become spaces so they can't
 // be read as paragraph breaks. Line breaks inside a math block stay -- they lay the math
 // out, and paragraphRanges() never splits there.
 function unwrappedBrailleTextOf(node) {
-	if (node.token === tokens.PARA || node.token === tokens.EQUATION) {
-		return node.children.map(unwrappedBrailleTextOf).join('');
-	}
-	const text = brailleTextOf(node);
-	return node.token === tokens.NEMETH ? text : text.replace(/\n+/g, ' ');
+	if (node.token === tokens.NEMETH) return brailleTextOf(node);
+	if (node.token === tokens.STRING) return brailleTextOf(node).replace(/\n+/g, ' ');
+	const inner = (node.value ?? '').replace(/\n+/g, ' ') + node.children.map(unwrappedBrailleTextOf).join('');
+	if (node.token === tokens.PARA || node.token === tokens.EQUATION) return inner;
+	const { open, close } = passageMarkers(node.token);
+	return open + inner + close;
 }
 
 /**
@@ -1253,10 +1315,18 @@ export async function fromMarkdown(text, { table = defaultTable, translateForwar
 	// source isn't).
 	const chunks = normalized.split(/\n{2,}/).filter((chunk) => chunk.trim() !== '');
 
-	for (const paraSource of chunks) {
+	for (const { text: paraSource } of joinHeadings(splitAtHeadings(chunks, 'markdown'), 'markdown')) {
 		const paraNode = parseTree.push(tokens.PARA);
 		paraNode.importedSource = paraSource;
-		await buildParaFromMarkdown(paraNode, paraSource, table, translateFwd);
+		const { headings, body } = peelHeadings(paraSource);
+		for (const { level, text } of headings) {
+			const heading = paraNode.push(tokens.HEADING);
+			heading.level = level;
+			const nodes = parseMarkdownProse(text, { mathRe: MARKDOWN_MATH_AT_RE, strict: false });
+			await addMarkdownNodes(heading, nodes, paraNode, table, translateFwd);
+		}
+		if (body.trim() !== '') await buildParaFromMarkdown(paraNode, body, table, translateFwd);
+		if (headings.length > 0) checkImportedHeadings(paraNode, linesAreParagraphs);
 		paraNode.check_for_equation();
 	}
 
@@ -1264,7 +1334,7 @@ export async function fromMarkdown(text, { table = defaultTable, translateForwar
 	// lex()/assignTopLevelBrailleRanges() do, from each top-level node's own
 	// (already-translated) content.
 	const brailleParas = parseTree.children.map((node) =>
-		linesAreParagraphs ? unwrappedBrailleTextOf(node) : brailleTextOf(node)
+		linesAreParagraphs ? unwrappedBrailleTextOf(node) : paragraphBrailleOf(node)
 	);
 	parseTree.sourceText = brailleParas.join(separator);
 	let cursor = 0;
