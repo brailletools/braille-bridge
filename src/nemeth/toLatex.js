@@ -188,7 +188,8 @@ class Parser {
 
 		while (this.i < s.length) {
 			if (out.atBase()) {
-				if (stops.some((st) => this.at(st))) break;
+				// `%''` is the vertical ellipsis, not a directly-under indicator
+				if (stops.some((st) => this.at(st) && !(st === '%' && this.at("%''")))) break;
 			}
 			const c = s[this.i];
 
@@ -251,7 +252,9 @@ class Parser {
 			}
 
 			// ---- numerals (3.1, 3.2) and numeric subscripts (14.6) ----
-			if (isDigit(c) || (c === '.' && isDigit(s[this.i + 1] || '') && !this.canScript && !this.spacedRelAt(this.i))) {
+			// `.1` is also the sign ">", alone or at the start of a compound comparison sign
+			const decimal = c === '.' && isDigit(s[this.i + 1] || '') && !this.canScript;
+			if (isDigit(c) || (decimal && !this.spacedRelAt(this.i) && !this.compoundRelAt(this.i))) {
 				const num = this.number();
 				const numericSub = this.last === 'letter' || this.last === 'func' || this.last === 'prime';
 				if (!(this.last === 'letter' || this.last === 'func' || this.last === 'prime') && this.contractedBarAfterNumber(out, num)) {
@@ -500,11 +503,16 @@ class Parser {
 			const name = m && LIMIT_FUNCTIONS.has(m[0]) ? m[0] : null;
 			if (name) sign = [name, `\\${name}`];
 		}
-		if (!sign || s[j + sign[0].length] !== '%') return false;
+		if (!sign) return false;
 		const isFn = /^[a-z]/.test(sign[0]);
+		const at = j + sign[0].length;
+		// An upper limit alone starts at `<`, unless that begins a modifier such as a bar
+		// (a big operator only: functions are not read this way).
+		const upperOnly = !isFn && s[at] === '<' && !this.modifierAt(at);
+		if (s[at] !== '%' && !upperOnly) return false;
 		const rollback = this.checkpoint();
-		this.i = j + sign[0].length + 1;
-		const lower = this.seq(['<', ']'], base);
+		this.i = upperOnly ? at : at + 1;
+		const lower = upperOnly ? null : this.seq(['<', ']'], base);
 		let upper = null;
 		if (this.at('<')) {
 			this.i++;
@@ -519,7 +527,8 @@ class Parser {
 				return true;
 			}
 			const limits = sign[1] === '\\sum' || sign[1] === '\\prod' ? '' : '\\limits'; // sum/prod stack by default
-			out.unit(`${sign[1]}${limits}_{${lower}}${upper !== null ? `^{${upper}}` : ''}`);
+			const sub = lower !== null ? `_{${lower}}` : '';
+			out.unit(`${sign[1]}${limits}${sub}${upper !== null ? `^{${upper}}` : ''}`);
 			this.last = 'unit';
 			return true;
 		}
@@ -579,7 +588,7 @@ class Parser {
 		const rollback = this.checkpoint();
 		this.i++;
 		const upper = this.seq(['%', ')'], base);
-		if (this.at('%') && !this.readModifierPeek()) {
+		if (this.at('%') && !this.modifierAt()) {
 			this.i++;
 			const lower = this.seq([')'], base);
 			if (this.at(')')) {
@@ -592,8 +601,10 @@ class Parser {
 		rollback();
 		return false;
 	}
-	readModifierPeek() {
+	/** The modifier starting at `j`, without consuming it. */
+	modifierAt(j = this.i) {
 		const save = this.i;
+		this.i = j;
 		const m = this.readModifier();
 		this.i = save;
 		return m;
@@ -622,15 +633,25 @@ class Parser {
 	 * thing must be space-delimited. Superposition (`a@b]`) is not supported.
 	 */
 	tryCompoundRel(out) {
+		const found = this.compoundRelAt(this.i);
+		if (!found) return false;
+		out.unit(found.latex);
+		out.hasBase = false;
+		this.i = found.end;
+		this.last = 'op';
+		return true;
+	}
+	/** The compound comparison sign starting at `start`: `{ latex, end }`, or null. */
+	compoundRelAt(start) {
 		const s = this.s;
-		if (!(this.i === 0 || isSpace(s[this.i - 1]))) return false;
+		if (!(start === 0 || isSpace(s[start - 1]))) return null;
 		const parts = []; // [latex, joinedBy]
-		let j = this.i;
+		let j = start;
 		let join = null;
 		let suffixed = false;
 		for (;;) {
 			const k = this.relKeyAt(j);
-			if (!k) return false;
+			if (!k) return null;
 			let latex = SYMBOLS[k].latex;
 			j += k.length;
 			if (s[j] === ':' ) {
@@ -651,16 +672,12 @@ class Parser {
 				join = 'v';
 			} else break;
 		}
-		if (!(j >= s.length || isSpace(s[j]))) return false;
-		if (parts.length === 1 && !suffixed) return false; // plain sign: normal path
+		if (!(j >= s.length || isSpace(s[j]))) return null;
+		if (parts.length === 1 && !suffixed) return null; // plain sign: normal path
 		// fold left to right: horizontal runs concatenate, vertical stacks overset
 		let latex = parts[0][0];
 		for (const [l, how] of parts.slice(1)) latex = how === 'h' ? `${latex}\\;${l}` : `\\overset{${latex}}{${l}}`;
-		out.unit(latex);
-		out.hasBase = false;
-		this.i = j;
-		this.last = 'op';
-		return true;
+		return { latex, end: j };
 	}
 
 	// ---------------- negation (21.1) ----------------

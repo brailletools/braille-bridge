@@ -122,6 +122,30 @@ function segmentMixedMathText(latexSlice) {
 	return segments;
 }
 
+// The print paragraphs of a slice of a LaTeX or Markdown pane, as `{ start, text }`: split at
+// blank lines, other than ones inside `$$...$$`. `displayGap` says that a blank line before
+// `$$` is only layout (see hasDisplayGap()). Paragraphs may be empty, at either end.
+function splitPrintParagraphs(slice, displayGap) {
+	const displays = [...slice.matchAll(/(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$/g)].map((m) => [m.index, m.index + m[0].length]);
+	const paragraphs = [];
+	let start = 0;
+	// The gap takes only whole blank lines, so the next paragraph keeps its indentation.
+	for (const { 0: gap, index } of slice.matchAll(/\r?\n(?:[ \t]*\r?\n)+/g)) {
+		if (displays.some(([from, to]) => index >= from && index < to)) continue;
+		if (displayGap && /^[ \t]*\$\$/.test(slice.slice(index + gap.length))) continue;
+		paragraphs.push({ start, text: slice.slice(start, index) });
+		start = index + gap.length;
+	}
+	const last = slice.slice(start);
+	// Spaces alone after the last blank line are not a paragraph's indentation.
+	paragraphs.push({ start, text: last.trim() === '' ? '' : last });
+	return paragraphs;
+}
+
+// to_latex()/to_markdown() put a blank line between the text of a paragraph and display math
+// that follows it, so in such a paragraph that blank line doesn't start a new one.
+const hasDisplayGap = (rendering) => /\S[ \t]*\r?\n[ \t]*\r?\n\s*\$\$/.test((rendering ?? '').trimEnd());
+
 const holdsMath = (node) => node.children.some((child) => child.token === tokens.NEMETH);
 
 // A dollar sign left over outside math is math still being typed. Translating it as text
@@ -136,7 +160,7 @@ function requireClosedMath(prose) {
 // translates each through the right pipeline. Shared by both the whole-node
 // fallback path and the partial/child-region path below, so they build a
 // replacement string the same way.
-async function regenerateParaBraille(latexText, table, forward) {
+async function regenerateOneParaBraille(latexText, table, forward) {
 	const parts = [];
 	for (const segment of segmentMixedMathText(latexText)) {
 		if (segment.type === 'math') {
@@ -178,7 +202,7 @@ function stripMarkdownMarkup(markdownSlice) {
 }
 
 // Markdown-pane mirror of regenerateParaBraille() above.
-async function regenerateParaBrailleFromMarkdown(markdownText, table, forward, hasMath) {
+async function regenerateOneParaBrailleFromMarkdown(markdownText, table, forward, hasMath) {
 	const parts = [];
 	for (const segment of segmentMixedMathText(markdownText)) {
 		if (segment.type === 'math') {
@@ -193,6 +217,21 @@ async function regenerateParaBrailleFromMarkdown(markdownText, table, forward, h
 		}
 	}
 	return parts.join('');
+}
+
+// Braille for pane text that may hold several paragraphs: each is translated on its own and
+// they are joined with the document's braille paragraph separator, so a paragraph break typed
+// in the pane never depends on how the translator treats a newline.
+// `layout` is `{ separator, displayGap }`.
+async function regenerateParagraphs(text, { separator, displayGap }, regenerate) {
+	const parts = [];
+	for (const paragraph of splitPrintParagraphs(text, displayGap)) {
+		// when each braille line is a paragraph, a line wrap in the pane must become a space
+		const body =
+			separator === LINE_PARAGRAPH_SEPARATOR ? stripTrailingBlankLines(paragraph.text).replace(/\s*\n\s*/g, ' ') : paragraph.text;
+		parts.push(await regenerate(body));
+	}
+	return parts.join(separator);
 }
 
 export class DualDocument {
@@ -422,6 +461,44 @@ export class DualDocument {
 		});
 	}
 
+	// Lexes and renders the new braille for one top-level node after an edit in the `format`
+	// pane ('latex' or 'markdown'), whose text for that node is now `paneSlice`. A paragraph
+	// break typed there turns the node into several; each is given its share of the pane text.
+	// Returns the replacement nodes and their braille, without changing the document.
+	async _buildReplacement(node, braille, paneSlice, format, displayGap) {
+		const separator = this._tree.paragraphSeparator ?? PARAGRAPH_SEPARATOR;
+		const printed = splitPrintParagraphs(paneSlice, displayGap).filter((p) => p.text.trim() !== '');
+		let ranges = paragraphRanges(normalizeAsciiBrailleAliases(braille), separator);
+		if (printed.length > 1 || ranges.length > 1) {
+			// a break at the very start or end of the node leaves nothing to make a paragraph of
+			braille = ranges
+				// drop blank lines and trailing space, but keep a paragraph's indentation
+				.map(({ start, end }) => braille.slice(start, end).replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd())
+				.filter(Boolean)
+				.join(separator);
+		}
+
+		const subtree = lex(braille, this._lexOptions);
+		await subtree[format === 'latex' ? 'to_latex' : 'to_markdown'](this.table, this._translate);
+		const replacements = subtree.children;
+		if (replacements.length !== Math.max(1, printed.length)) {
+			throw new Error('Could not match the paragraphs of this edit to braille paragraphs.');
+		}
+		replacements.forEach((replacement, i) => {
+			replacement.docId = i === 0 ? node.docId : this._nextDocId++;
+			replacement.status = 'ok';
+			replacement.errorPane = null;
+			replacement.errorMessage = null;
+			// Keep pane ranges consistent with the user-edited text, not the regenerated
+			// one (subtree.latex/.markdown), which may normalize whitespace/markup.
+			replacement[`${format}Range`] = {
+				start: i === 0 ? 0 : printed[i].start,
+				end: i + 1 < replacements.length ? printed[i + 1].start : paneSlice.length
+			};
+		});
+		return { braille, replacements };
+	}
+
 	// Best-effort proportional cursor mapping: find the node containing the cursor
 	// in the source pane, apply the same proportional offset within that node's
 	// range in the target pane. Braille contractions and LaTeX/Markdown command
@@ -576,9 +653,18 @@ export class DualDocument {
 		const regionLatexNewEnd = node.latexRange.end + delta;
 		const latexSlice = newLatexText.slice(regionLatexStart, regionLatexNewEnd);
 
+		const separator = this._tree.paragraphSeparator ?? PARAGRAPH_SEPARATOR;
+		const displayGap = hasDisplayGap(node.latex);
+		const layout = { separator, displayGap };
+		const regenerate = (text) =>
+			regenerateParagraphs(text, layout, (paragraph) =>
+				regenerateOneParaBraille(paragraph, this.table, this._translateForward || defaultTranslateForward)
+			);
+
 		let newBrailleForNode;
+		let replacement;
 		try {
-			if (node.token === tokens.EQUATION) {
+			if (node.token === tokens.EQUATION && splitPrintParagraphs(latexSlice.trim(), false).length === 1) {
 				const mathBody = extractMathBody(latexSlice);
 				newBrailleForNode = wrapNemeth(latex_to_nemeth(mathBody));
 			} else {
@@ -600,6 +686,8 @@ export class DualDocument {
 				// children cover; otherwise findOwningIndex would silently clamp an
 				// out-of-range offset onto the nearest child and corrupt it.
 				const canSplice =
+					// an equation being split into paragraphs has no child positions
+					node.token === tokens.PARA &&
 					node.childRangesReliable === true &&
 					// child positions index this node's own rendering: use them only while
 					// the pane still holds exactly that, not what a user typed over it
@@ -612,7 +700,6 @@ export class DualDocument {
 					// Only forward-translate the actually-changed sub-range and splice it
 					// into the node's existing (untouched) braille, instead of regenerating
 					// the whole paragraph — see braille2latex#19.
-					const forward = this._translateForward || defaultTranslateForward;
 					const childFirstIdx = findOwningIndex(children, 'latexRange', oldChildRegionStart);
 					const childLastIdx =
 						oldChildRegionEnd > oldChildRegionStart
@@ -623,7 +710,7 @@ export class DualDocument {
 					const childRegionNewEnd = children[childLastIdx].latexRange.end + delta;
 					const newChildRegionLatex = latexSlice.slice(childRegionStart, childRegionNewEnd);
 
-					const newBrailleForChildRegion = await regenerateParaBraille(newChildRegionLatex, this.table, forward);
+					const newBrailleForChildRegion = await regenerate(newChildRegionLatex);
 
 					const oldNodeBrailleText = this.brailleText.slice(node.brailleRange.start, node.brailleRange.end);
 					const childBrailleStart = children[childFirstIdx].brailleRange.start;
@@ -638,10 +725,10 @@ export class DualDocument {
 					// all (empty paragraph), or the edited region falls outside every
 					// child's actual latex coverage -- fall back to regenerating the
 					// whole node, same as before braille2latex#19's fix.
-					const forward = this._translateForward || defaultTranslateForward;
-					newBrailleForNode = await regenerateParaBraille(latexSlice, this.table, forward);
+					newBrailleForNode = await regenerate(latexSlice);
 				}
 			}
+			replacement = await this._buildReplacement(node, newBrailleForNode, latexSlice, 'latex', displayGap);
 		} catch (error) {
 			node.status = 'error';
 			node.errorPane = 'latex';
@@ -655,22 +742,11 @@ export class DualDocument {
 			};
 		}
 
-		const oldBrailleStart = node.brailleRange.start;
-		const oldBrailleEnd = node.brailleRange.end;
 		const newBrailleText =
-			this.brailleText.slice(0, oldBrailleStart) + newBrailleForNode + this.brailleText.slice(oldBrailleEnd);
-
-		const subtree = lex(newBrailleForNode, this._lexOptions);
-		await subtree.to_latex(this.table, this._translate);
-		const replacement = subtree.children[0];
-		replacement.docId = node.docId;
-		replacement.status = 'ok';
-		replacement.errorPane = null;
-		replacement.errorMessage = null;
-		// Keep latex ranges consistent with the user-edited LaTeX pane (newLatexText),
-		// not the regenerated latex (subtree.latex), which may normalize whitespace/markup.
-		replacement.latexRange = { start: 0, end: latexSlice.length };
-		nodes[firstIdx] = replacement;
+			this.brailleText.slice(0, node.brailleRange.start) +
+			replacement.braille +
+			this.brailleText.slice(node.brailleRange.end);
+		nodes.splice(firstIdx, 1, ...replacement.replacements);
 
 		this._recomputeRanges(newBrailleText, newLatexText);
 
@@ -739,9 +815,19 @@ export class DualDocument {
 		const regionMarkdownNewEnd = node.markdownRange.end + delta;
 		const markdownSlice = newMarkdownText.slice(regionMarkdownStart, regionMarkdownNewEnd);
 
+		const separator = this._tree.paragraphSeparator ?? PARAGRAPH_SEPARATOR;
+		const displayGap = hasDisplayGap(node.markdown);
+		const layout = { separator, displayGap };
+		const hasMath = holdsMath(node);
+		const regenerate = (text) =>
+			regenerateParagraphs(text, layout, (paragraph) =>
+				regenerateOneParaBrailleFromMarkdown(paragraph, this.table, this._translateForward || defaultTranslateForward, hasMath)
+			);
+
 		let newBrailleForNode;
+		let replacement;
 		try {
-			if (node.token === tokens.EQUATION) {
+			if (node.token === tokens.EQUATION && splitPrintParagraphs(markdownSlice.trim(), false).length === 1) {
 				const mathBody = extractMathBody(markdownSlice);
 				newBrailleForNode = wrapNemeth(latex_to_nemeth(mathBody));
 			} else {
@@ -751,6 +837,8 @@ export class DualDocument {
 				const oldChildRegionEnd = node.markdown.length - childSuffixLen;
 
 				const canSplice =
+					// an equation being split into paragraphs has no child positions
+					node.token === tokens.PARA &&
 					node.childRangesReliable === true &&
 					// child positions index this node's own rendering: use them only while
 					// the pane still holds exactly that, not what a user typed over it
@@ -760,7 +848,6 @@ export class DualDocument {
 					oldChildRegionEnd <= children[children.length - 1].markdownRange.end;
 
 				if (canSplice) {
-					const forward = this._translateForward || defaultTranslateForward;
 					const childFirstIdx = findOwningIndex(children, 'markdownRange', oldChildRegionStart);
 					const childLastIdx =
 						oldChildRegionEnd > oldChildRegionStart
@@ -771,12 +858,7 @@ export class DualDocument {
 					const childRegionNewEnd = children[childLastIdx].markdownRange.end + delta;
 					const newChildRegionMarkdown = markdownSlice.slice(childRegionStart, childRegionNewEnd);
 
-					const newBrailleForChildRegion = await regenerateParaBrailleFromMarkdown(
-						newChildRegionMarkdown,
-						this.table,
-						forward,
-						holdsMath(node)
-					);
+					const newBrailleForChildRegion = await regenerate(newChildRegionMarkdown);
 
 					const oldNodeBrailleText = this.brailleText.slice(node.brailleRange.start, node.brailleRange.end);
 					const childBrailleStart = children[childFirstIdx].brailleRange.start;
@@ -786,10 +868,10 @@ export class DualDocument {
 						newBrailleForChildRegion +
 						oldNodeBrailleText.slice(childBrailleOldEnd);
 				} else {
-					const forward = this._translateForward || defaultTranslateForward;
-					newBrailleForNode = await regenerateParaBrailleFromMarkdown(markdownSlice, this.table, forward, holdsMath(node));
+					newBrailleForNode = await regenerate(markdownSlice);
 				}
 			}
+			replacement = await this._buildReplacement(node, newBrailleForNode, markdownSlice, 'markdown', displayGap);
 		} catch (error) {
 			node.status = 'error';
 			node.errorPane = 'markdown';
@@ -803,23 +885,11 @@ export class DualDocument {
 			};
 		}
 
-		const oldBrailleStart = node.brailleRange.start;
-		const oldBrailleEnd = node.brailleRange.end;
 		const newBrailleText =
-			this.brailleText.slice(0, oldBrailleStart) + newBrailleForNode + this.brailleText.slice(oldBrailleEnd);
-
-		const subtree = lex(newBrailleForNode, this._lexOptions);
-		await subtree.to_markdown(this.table, this._translate);
-		const replacement = subtree.children[0];
-		replacement.docId = node.docId;
-		replacement.status = 'ok';
-		replacement.errorPane = null;
-		replacement.errorMessage = null;
-		// Keep markdown ranges consistent with the user-edited Markdown pane
-		// (newMarkdownText), not the regenerated markdown (subtree.markdown),
-		// which may normalize whitespace/markup.
-		replacement.markdownRange = { start: 0, end: markdownSlice.length };
-		nodes[firstIdx] = replacement;
+			this.brailleText.slice(0, node.brailleRange.start) +
+			replacement.braille +
+			this.brailleText.slice(node.brailleRange.end);
+		nodes.splice(firstIdx, 1, ...replacement.replacements);
 
 		this._recomputeRangesMarkdown(newBrailleText, newMarkdownText);
 

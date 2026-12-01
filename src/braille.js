@@ -36,8 +36,10 @@ export function ascii2Braille(text) {
 }
 
 /**
- * Converts six-dot Unicode braille to braille ASCII (upper case). A line holding anything else
- * (for example ASCII already typed into a braille pane) is returned unchanged.
+ * Converts Unicode braille to braille ASCII (upper case). Eight-dot cells lose dots 7 and 8, as
+ * in ascii2Braille(). White space among the cells (spaces, tabs, the `\r` of a CRLF line end,
+ * form feeds) is kept. A line holding anything else (for example ASCII already typed into a
+ * braille pane) is returned unchanged.
  * @param {string} text
  * @returns {string}
  */
@@ -45,8 +47,8 @@ export function braille2Ascii(text) {
 	return text
 		.split('\n')
 		.map((line) =>
-			/^[⠀-⠿]*$/.test(line)
-				? line.replace(/./g, (cell) => CELL_ASCII[cell.charCodeAt(0) - 0x2800])
+			/^[\u2800-\u28ff \t\r\f]*$/.test(line)
+				? line.replace(/[\u2800-\u28ff]/g, (cell) => CELL_ASCII[toCell(cell).charCodeAt(0) - 0x2800])
 				: line
 		)
 		.join('\n');

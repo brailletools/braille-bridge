@@ -23,6 +23,15 @@ test('eight-dot cells lose dots 7 and 8, and six-dot cells pass through', () => 
 	assert.equal(ascii2Braille('⠁⡁⣿⡀'), '⠁⠁⠿⠀');
 });
 
-test('a line that is not all six-dot braille is left unchanged', () => {
+test('CRLF line ends, tabs, form feeds and ASCII spaces among cells are kept', () => {
+	assert.equal(braille2Ascii('⠁⠃\r\n⠉\r\n'), 'AB\r\nC\r\n');
+	assert.equal(braille2Ascii('⠁ ⠃⠀⠉\t⠁\f'), 'A B C\tA\f');
+});
+
+test('braille2Ascii drops dots 7 and 8 of eight-dot cells', () => {
+	assert.equal(braille2Ascii('⠁⡁⣿⡀'), 'AA= ');
+});
+
+test('a line mixing braille cells with other text is left unchanged', () => {
 	assert.equal(braille2Ascii('⠁⠃\nab ⠁\n⠉'), 'AB\nab ⠁\nC');
 });

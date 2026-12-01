@@ -137,6 +137,7 @@ export const SYMBOLS = {
 
 	// --- ellipsis / dashes ---
 	"'''": { latex: '\\ldots' },
+	"%''": { latex: '\\vdots' }, // vertical ellipsis (Rule 25, directional ellipsis)
 	'----': { latex: '\\text{---}' },
 	'--': { latex: '\\text{--}' },
 
@@ -157,6 +158,8 @@ export const GROUPS = {
 	'..)': '\\rangle ',
 	'@_(': '[\\![',
 	'@_)': ']\\!]',
+	'@_,(': '[\\![', // enlarged barred brackets (Rule 19)
+	'@_,)': ']\\!]',
 	'@,(': '[',
 	'@,)': ']',
 	// ceiling / floor (Rule 19 half-brackets, used for these in practice)
@@ -301,6 +304,7 @@ export const MODIFIERS = {
 		'@:': (x) => `\\underset{\\sim}{${x}}`,
 		'_<': (x) => `\\underset{\\wedge}{${x}}`,
 		'$33o': (x) => `\\underrightarrow{${x}}`,
+		$o: (x) => `\\underrightarrow{${x}}`, // contracted arrow (15.12)
 		$a: (x) => `\\underset{\\frown}{${x}}`,
 		"$'": (x) => `\\underset{\\smile}{${x}}`
 	}
