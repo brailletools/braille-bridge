@@ -1,6 +1,6 @@
 {
   "name": "@brailletools/braille-bridge",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Braille to LaTeX/Markdown converter (and, via Pandoc, any other format) supporting Nemeth math notation",
   "type": "module",
   "exports": {
@@ -36,7 +36,7 @@
     "globals": "^16.0.0"
   },
   "dependencies": {
-    "@brailletools/liblouis-env": "github:brailletools/liblouis-env#v0.1.1&path:/js/packages/node",
+    "@brailletools/liblouis-env": "github:brailletools/liblouis-env#v0.1.2&path:/js/packages/node",
     "pandoc-wasm": "^1.1.0"
   }
 }
