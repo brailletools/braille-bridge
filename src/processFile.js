@@ -758,7 +758,7 @@ class Element {
 			case tokens.HEADING: {
 				const inner = await this.render_inline('markdown', table, translate);
 				// a `#` at the very end would be read as closing the heading
-				this.add_markdown(`${'#'.repeat(this.level)} ${inner.trim().replace(/(\s)#+$/, '$1\\$&'.slice(2))}`);
+				this.add_markdown(`${'#'.repeat(this.level)} ${inner.trim().replace(/(\s)(#+)$/, '$1\\$2')}`);
 				break;
 			}
 			case tokens.STRING:
