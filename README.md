@@ -103,7 +103,7 @@ The reverse direction: parses Markdown source into the same token tree shape `le
 builds from braille, forward-translating recognized prose, emphasis (`**bold**`,
 `*italic*`, `[underline]{.underline}`, nested in any combination), math and headings
 (`#`, `##`, `###`) into braille-ASCII as it goes. Backslash escapes (`\*`) are resolved.
-Unrecognized constructs (lists, tables, level 4+ headings, etc.) are never dropped — their
+Unrecognized constructs (tables, level 4+ headings, lists braille can't show, etc.) are never dropped — their
 raw source is translated like ordinary prose and the enclosing paragraph is flagged (see
 `DualDocument.errors` below). So is a heading that braille's layout can't show (see
 [Headings](#headings)), which is written as ordinary text. Used internally by
@@ -126,12 +126,30 @@ The same layouts are used for other things, so reading braille is deliberately c
 A paragraph is read as holding a heading only if, in addition: the heading lines contain
 letters and no math, columns, guide dots or tabs; they don't end like a sentence (nor, for
 levels 2 and 3, a colon); a centered heading is at most 3 lines, balanced to within a cell;
-a level 2 or 3 heading is at most 2 lines, is followed by text beginning in cell 1 or 3, and
+a level 2 or 3 heading is at most 2 lines, is followed by text beginning in cell 1 or 3 (one
+typed or imported in print with nothing under it yet is still written, but reads as ordinary
+text if the braille is loaded again before text is added), and
 the line break before that text was not forced by the 40-cell width (otherwise it is a
 paragraph with a cell-5 margin). Real headings that fail one of these tests stay ordinary
 text; loading never changes the braille. No headings are read or written with
 `linesAreParagraphs`. Level mapping assumes three print levels; extra centered levels
 (§4.2.1) can't be told apart.
+
+### Lists
+
+Following BANA *Braille Formats* (2016) §8, bulleted lists (primary bullet `_4`, nested
+levels two cells further right each, all runovers two cells past the deepest level, §8.5.1)
+become `itemize` / `-`, and numbered lists (`#a4`, `#b4`, ..., runovers in cell 3, §8.3.1)
+become `enumerate` / `1.` — and back. A paragraph is read as a list only if the list is all of
+it (after any headings); a numbered list also needs at least two items, numbered from 1, in one
+level. So a single numbered line, numbering from elsewhere, and numbered worksheet questions
+separated by blank lines stay ordinary text. Lists without bullets or numbers (and poetry,
+which shares their layout) are not read, and no lists are read or written with
+`linesAreParagraphs`. In Markdown, as in Pandoc, a list needs a blank line before it; lines
+beginning `- ` or `1. ` right after text are part of that text. Editing a list item re-sets only that item; adding or removing numbered
+items renumbers the rest. Custom labels, nested numbered lists, mixed kinds and multi-paragraph
+items are not supported: pane edits that need them are refused, and imported ones are kept as
+text and flagged.
 
 ### `wrapLatexDocument(body, { title?, author?, lang?, accessible? })`
 
@@ -159,7 +177,7 @@ title, with math exposed as MathML); `pdfstandard=ua-2` alone only *claims* conf
   braille-bridge itself emits (`$…$`, `$$…$$`, `\textbf`, `\textit`) works on both.
 - This produces the tags; it doesn't *validate* the PDF. Check the result with
   [veraPDF](https://verapdf.org/) or PAC before claiming conformance. The output is flat
-  paragraphs and math — braille-bridge doesn't emit lists.
+  paragraphs and math — tables and other structures aren't emitted.
 
 **Long equations — `longEquations: 'wrap' | 'none'` (default `'wrap'`;
 CLI: `--no-break-equations`).** A plain `$$…$$` display never breaks,
@@ -296,8 +314,13 @@ A word shown with liblouis's mark for cells it can't translate (`\45/`, which in
 script and transcriber-defined typeform indicators) can be kept or deleted from these panes,
 but not changed.
 
-Limits: a word that is only partly formatted is translated in pieces, so its contractions may
-differ from a transcriber's; an edited equation is re-written by `latex_to_nemeth()`, and an
+Text next to math or formatting is translated together with it, so that punctuation and
+contractions follow UEB's standing-alone rules. In the LaTeX pane, ``` `` ''```, `---`, `--`
+and `~` have their LaTeX meanings; in Markdown, `---` and `--` are dashes, as in Pandoc. A
+character the translation table lacks is refused (flagged on import).
+
+Limits: a word that is only partly formatted may be contracted differently from a
+transcriber's braille; an edited equation is re-written by `latex_to_nemeth()`, and an
 edited matrix has all its rows re-written.
 
 `applyBrailleEdit`/`applyLatexEdit`/`applyMarkdownEdit` all only re-derive the top-level

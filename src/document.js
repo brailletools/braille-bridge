@@ -25,7 +25,8 @@ import {
 import { latex_to_nemeth } from './brailleMap.js';
 import { mergePrintEdit, splitPrintParagraphs } from './paneSync.js';
 import { findHeadings } from './headings.js';
-import { awaitsText } from './printBlocks.js';
+import { findList } from './lists.js';
+import { awaitsText, headingsOf } from './printBlocks.js';
 
 const defaultTable = 'en-ueb-g2.ctb';
 
@@ -67,8 +68,13 @@ function diffRegion(oldText, newText) {
 function keepIndentation(newBraille, oldBraille, oldSlice, newSlice) {
 	const indent = oldBraille.match(/^[ \t]*/)[0];
 	// (a heading's indentation is part of what makes it one, and is set when it is written)
-	const heading = [oldBraille, newBraille].some((text) => findHeadings(text.split(/\r?\n(?:\r?\n|$)/)[0].split('\n')).length > 0);
-	if (!indent || heading || /^[ \t]/.test(oldSlice) || /^(?:[ \t]*\r?\n)*[ \t]/.test(newSlice) || newBraille.trim() === '') {
+	// (and a list's by its layout; a heading may not have text under it yet)
+	const showsHeading = /^\s*(?:#{1,3}[ \t]|\\(?:sub){0,2}section\b)/.test(oldSlice);
+	const laidOut = [oldBraille, newBraille].some((text) => {
+		const lines = text.split(/\r?\n(?:\r?\n|$)/)[0].split('\n');
+		return findHeadings(lines).length > 0 || findList(lines) !== null;
+	});
+	if (!indent || showsHeading || laidOut || /^[ \t]/.test(oldSlice) || /^(?:[ \t]*\r?\n)*[ \t]/.test(newSlice) || newBraille.trim() === '') {
 		return newBraille;
 	}
 	return newBraille.replace(/^((?:[ \t]*\r?\n)*)[ \t]*/, (_, blankLines) => blankLines + indent);
@@ -80,7 +86,9 @@ function keepIndentation(newBraille, oldBraille, oldSlice, newSlice) {
 function equationBody(slice) {
 	const s = slice.trim();
 	// a heading or other prose markup put in the equation's place
-	if (/^(?:\\(?:emph|underline|(?:sub){0,2}section)\b|#{1,3}[ \t])/.test(s)) return null;
+	if (/^(?:\\(?:emph|underline|begin\{(?:itemize|enumerate)|(?:sub){0,2}section)\b|#{1,3}[ \t])/.test(s)) return null;
+	// two lines of a list (one line beginning with "- " may well be math)
+	if (/^(?:[-*+]|1\.)[ \t][^\n]*\n[ \t]*(?:[-*+]|2\.)[ \t]/.test(s)) return null;
 	if (!/(?<!\\)\$/.test(s)) return s;
 	const match = /^(\$\$?)((?:\\[\s\S]|[^$\\])*)\1$/.exec(s);
 	return match ? match[2] : null;
@@ -335,7 +343,10 @@ export class DualDocument {
 				.join(separator);
 		}
 
-		const subtree = lex(braille, this._lexOptions);
+		// A heading with nothing under it yet stays a heading here, though braille loaded
+		// from a file would read it as ordinary text.
+		const trailingHeadings = printed.some((p) => headingsOf(p.text, format).length > 0);
+		const subtree = lex(braille, { ...this._lexOptions, trailingHeadings });
 		await subtree[format === 'latex' ? 'to_latex' : 'to_markdown'](this.table, this._translate);
 		const replacements = subtree.children;
 		if (replacements.length !== Math.max(1, printed.length)) {

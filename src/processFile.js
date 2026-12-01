@@ -3,8 +3,10 @@ import { nemeth_to_latex, nemeth_display_lines, latex_to_nemeth, ascii2Braille }
 import { escapeLatexProse } from './latexDocument.js';
 import { tokens } from './tokens.js';
 import { parseMarkdownProse } from './printMarkup.js';
+import { translateInContext, lacksCharacter, STAND_IN } from './context.js';
 import { findHeadings, layoutHeading } from './headings.js';
-import { splitAtHeadings, joinHeadings, peelHeadings } from './printBlocks.js';
+import { findList, layoutItem, numberSign } from './lists.js';
+import { splitAtHeadings, joinHeadings, peelHeadings, parseListParagraph } from './printBlocks.js';
 
 export { tokens };
 
@@ -339,7 +341,9 @@ function findAutoCloseEnd(text, contentStart, kind) {
 // markup (and that other Markdown readers would too).
 function escapeMarkdownProse(text, inUnderline) {
 	// (a backslash before a digit, as in liblouis's marks for unknown cells, is left alone)
-	const escaped = text.replace(/\\(?!\d)|[*$`]|^#(?=#*(?:\s|$))/g, '\\$&');
+	// (two hyphens or more would be read as a dash)
+	// (a `-` or `+` before a space at the start would begin a list)
+	const escaped = text.replace(/\\(?!\d)|[*$`]|-(?=-)|(?<=-)-|^#(?=#*(?:\s|$))|^[-+](?=\s)/g, '\\$&');
 	return inUnderline ? escaped.replace(/[[\]]/g, '\\$&') : escaped;
 }
 
@@ -356,7 +360,27 @@ const RENDER_SPEC = {
 export const HEADING_COMMANDS = { 1: 'section', 2: 'subsection', 3: 'subsubsection' };
 
 // The elements that hold running text.
-const isBlock = (element) => element.token === tokens.PARA || element.token === tokens.HEADING;
+const isBlock = (element) => [tokens.PARA, tokens.HEADING, tokens.ITEM].includes(element.token);
+
+// A list element in LaTeX or Markdown, from the rendering of each item's text.
+function renderList(list, texts, format) {
+	const environment = list.kind === 'bullet' ? 'itemize' : 'enumerate';
+	const lines = [];
+	let open = 0;
+	list.children.forEach((item, i) => {
+		const text = texts[i].trim();
+		if (format === 'markdown') {
+			const marker = list.kind === 'bullet' ? '-' : `${item.number}.`;
+			lines.push(`${'  '.repeat(item.level)}${marker} ${text}`);
+			return;
+		}
+		for (; open <= item.level; open++) lines.push(`\\begin{${environment}}`);
+		for (; open > item.level + 1; open--) lines.push(`\\end{${environment}}`);
+		lines.push(`\\item ${text}`);
+	});
+	for (; open > 0; open--) lines.push(`\\end{${environment}}`);
+	return lines.join('\n');
+}
 
 class Element {
 	constructor(token, parent = null) {
@@ -389,6 +413,13 @@ class Element {
 		this.importedSource = undefined;
 		this.reset_latex();
 		this.reset_markdown();
+	}
+
+	// The text of an item or heading, rendered.
+	async render_inline(format, table, translate) {
+		let inner = '';
+		for (const child of this.children) inner += await child[`to_${format}`](table, translate);
+		return inner;
 	}
 
 	// A typeform span holds its text in .value until something is nested in it; from then on
@@ -479,11 +510,44 @@ class Element {
 		}
 
 		try {
-			return await translate(unicodeBraille, table);
+			const [left, right] = this.touching().map(ascii2Braille);
+			return await translateInContext(
+				unicodeBraille,
+				left,
+				right,
+				(braille) => translate(braille, table),
+				ascii2Braille(STAND_IN)
+			);
 		} catch (error) {
 			console.warn('[processFile] Back-translation failed, using fallback:', error.message);
 			return stringValue;
 		}
+	}
+
+	// The braille this element's text is written against, before and after it: the rest of
+	// the word (or a stand-in for math) in the neighbouring elements of its paragraph or
+	// heading. Empty where there is a space.
+	touching() {
+		let block = this;
+		while (block.parent && !isBlock(block)) block = block.parent;
+		const leaves = [];
+		const collect = (element) => {
+			if (element.token === tokens.NEMETH || element.value) leaves.push(element);
+			if (element.token !== tokens.NEMETH) {
+				element.children
+					.filter((child) => child.token !== tokens.HEADING && child.token !== tokens.LIST)
+					.forEach(collect);
+			}
+		};
+		collect(block);
+		const at = leaves.indexOf(this);
+		const text = this.value ?? '';
+		const side = (neighbour, edge, own) => {
+			if (!neighbour || own.test(text)) return '';
+			return neighbour.token === tokens.NEMETH ? STAND_IN : neighbour.value.match(edge)[0];
+		};
+		if (at === -1) return ['', ''];
+		return [side(leaves[at - 1], /[^ ]*$/, /^ /), side(leaves[at + 1], /^[^ ]*/, / $/)];
 	}
 
 	async to_latex(table = defaultTable, translate = defaultLiblouisTranslate) {
@@ -580,9 +644,14 @@ class Element {
 				break;
 			}
 			case tokens.HEADING: {
-				let inner = '';
-				for (const child of this.children) inner += await child.to_latex(table, translate);
+				const inner = await this.render_inline('latex', table, translate);
 				this.add_latex(`\\${HEADING_COMMANDS[this.level]}*{${inner.trim()}}`);
+				break;
+			}
+			case tokens.LIST: {
+				const texts = [];
+				for (const item of this.children) texts.push(await item.render_inline('latex', table, translate));
+				this.add_latex(renderList(this, texts, 'latex'));
 				break;
 			}
 			case tokens.STRING:
@@ -680,9 +749,14 @@ class Element {
 				this.add_markdown(body === '' ? inner : before + open + body + close + after);
 				break;
 			}
+			case tokens.LIST: {
+				const texts = [];
+				for (const item of this.children) texts.push(await item.render_inline('markdown', table, translate));
+				this.add_markdown(renderList(this, texts, 'markdown'));
+				break;
+			}
 			case tokens.HEADING: {
-				let inner = '';
-				for (const child of this.children) inner += await child.to_markdown(table, translate);
+				const inner = await this.render_inline('markdown', table, translate);
 				// a `#` at the very end would be read as closing the heading
 				this.add_markdown(`${'#'.repeat(this.level)} ${inner.trim().replace(/(\s)#+$/, '$1\\$&'.slice(2))}`);
 				break;
@@ -858,25 +932,9 @@ function assignParaChildBrailleRanges(paraNode, paraRawText) {
 	paraNode.childRangesReliable = true;
 }
 
-// Future extension point: heading/list support. Real BANA (Braille Authority of
-// North America) *Braille Formats* conventions distinguish headings and lists by
-// LINE INDENTATION and blank-line context, not by inline character markers like
-// MARKERS above -- e.g. a centered heading is a blank line, then centered text,
-// then a blank line (3+ blank cells each side); cell-5/cell-7 headings are
-// recognized by their fixed indent depth; lists use paragraph-indent/runover-
-// indent pairs ("1-3" notation), with nested levels each adding 2 cells. That's a
-// block-level layout concern, orthogonal to the inline BOLD/ITALIC/NEMETH toggle
-// spans MARKERS models. The natural place to add it: a classification pass run on
-// each paragraph's raw lines *before* the word-based loop below -- measure
-// first-line indent vs. runover-line indent, classify as Paragraph/Heading(level)/
-// ListItem(level) via a small table (additive rows, not new special-cased
-// branches, mirroring how MARKERS keeps inline spans in one place) -- then hand
-// the paragraph's text (indentation stripped) to the existing loop below
-// unchanged for BOLD/ITALIC/NEMETH spans within it. Not yet implemented: new
-// HEADING/LISTITEM Element tokens, to_latex()/to_markdown()/fromMarkdown() cases,
-// and DualDocument sync/error-tracking support for them are real new feature
-// surface, deserving their own scoped plan once house-style indent depths are
-// confirmed against real transcribed files.
+// Headings and lists are shown in braille by layout (indentation and blank lines), not by
+// inline markers like MARKERS above. lex() classifies each paragraph's lines (headings.js,
+// lists.js) before reading the words in them.
 // Braille paragraph separators. By default a paragraph is a run of lines ended by a
 // blank line ('\n\n'), which is right for hard-wrapped BRFs (a single newline is just
 // a line wrap). `linesAreParagraphs` is for files where every line is its own
@@ -892,9 +950,10 @@ export function paragraphSeparatorFor(linesAreParagraphs) {
 
 /**
  * @param {string} text braille (NABCC/ASCII) source
- * @param {{ linesAreParagraphs?: boolean }} [options]
+ * @param {{ linesAreParagraphs?: boolean, trailingHeadings?: boolean }} [options]
+ *   trailingHeadings: see findHeadings()'s `trailing`.
  */
-export function lex(text, { linesAreParagraphs = false } = {}) {
+export function lex(text, { linesAreParagraphs = false, trailingHeadings = false } = {}) {
 	if (typeof text !== 'string') throw new Error('Input must be a string');
 	const separator = paragraphSeparatorFor(linesAreParagraphs);
 
@@ -923,8 +982,24 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 		const lines = para.split('\n');
 		// Headings are told apart by their layout, which needs the blank lines around
 		// paragraphs (see headings.js).
-		const headings = linesAreParagraphs ? [] : findHeadings(lines);
-		lines.forEach((line, lineIndex) => {
+		const headings = linesAreParagraphs ? [] : findHeadings(lines, { trailing: trailingHeadings });
+		const body = headings.at(-1)?.to ?? 0;
+		const list = linesAreParagraphs ? null : findList(lines.slice(body));
+		let listNode = null;
+		lines.forEach((source, lineIndex) => {
+			let line = source;
+			const at = list?.items.findIndex((item) => body + item.from === lineIndex) ?? -1;
+			if (at !== -1) {
+				listNode ??= paraNode.push(tokens.LIST);
+				listNode.kind = list.kind;
+				currentToken = listNode.push(tokens.ITEM);
+				currentToken.level = list.items[at].level;
+				currentToken.number = list.items[at].number;
+				// the bullet or number is layout, not text
+				line = line.slice(list.items[at].prefix);
+				pendingSpace = false;
+				wordScopes = [];
+			}
 			const heading = headings.find((h) => h.from === lineIndex);
 			if (heading) {
 				currentToken = paraNode.push(tokens.HEADING);
@@ -1066,8 +1141,11 @@ export function lex(text, { linesAreParagraphs = false } = {}) {
 				}
 			}
 
-			// nothing carries on past the end of a heading
-			if (headings.some((h) => h.to === lineIndex + 1)) {
+			// nothing carries on past the end of a heading or a list item
+			if (
+				headings.some((h) => h.to === lineIndex + 1) ||
+				list?.items.some((item) => body + item.to === lineIndex + 1)
+			) {
 				currentToken = paraNode;
 				pendingSpace = false;
 				wordScopes = [];
@@ -1129,9 +1207,36 @@ function flagUnsupported(topLevelNode, message) {
 	topLevelNode.errorMessage = message;
 }
 
+// For each piece of text in parsed Markdown, the print it is written against: `[left, right]`
+// (see translateInContext()).
+function printContexts(nodes) {
+	const leaves = [];
+	const collect = (list) => list.forEach((node) => (node.children ? collect(node.children) : leaves.push(node)));
+	collect(nodes);
+	const contexts = new Map();
+	leaves.forEach((node, i) => {
+		if (node.type !== 'text') return;
+		const side = (neighbour, edge, own) => {
+			if (!neighbour || own.test(node.text)) return '';
+			return neighbour.type === 'math' ? STAND_IN : neighbour.text.match(edge)[0];
+		};
+		contexts.set(node, [side(leaves[i - 1], /\S*$/, /^\s/), side(leaves[i + 1], /^\S*/, /\s$/)]);
+	});
+	return contexts;
+}
+
 // Adds the elements for parsed Markdown (see printMarkup.js) to `parent`, translating the
-// text into braille. `top` is the paragraph, whose unrecognized math gets it flagged.
-async function addMarkdownNodes(parent, nodes, top, table, forward) {
+// text into braille. `top` is the paragraph, which gets flagged for math or characters that
+// can't be translated.
+async function addMarkdownNodes(parent, nodes, top, table, forward, contexts = printContexts(nodes)) {
+	const translated = async (node) => {
+		const [left, right] = contexts.get(node);
+		const braille = await translateInContext(node.text, left, right, (text) => forward(text, table));
+		if (lacksCharacter(node.text, braille)) {
+			flagUnsupported(top, 'A character here has no braille in this table — its code is shown instead.');
+		}
+		return braille;
+	};
 	for (const [index, node] of nodes.entries()) {
 		if (node.type === 'text') {
 			if (node.text.trim() === '') {
@@ -1143,7 +1248,7 @@ async function addMarkdownNodes(parent, nodes, top, table, forward) {
 				if (!edge) parent.push(tokens.STRING).set_value(' ');
 				continue;
 			}
-			parent.push(tokens.STRING).set_value(await forward(node.text, table));
+			parent.push(tokens.STRING).set_value(await translated(node));
 		} else if (node.type === 'math') {
 			const child = parent.push(tokens.NEMETH);
 			try {
@@ -1161,8 +1266,8 @@ async function addMarkdownNodes(parent, nodes, top, table, forward) {
 			const child = parent.push(node.type);
 			const [only] = node.children;
 			// a span of plain text holds it directly, as lex() builds it
-			if (node.children.length === 1 && only.type === 'text') child.set_value(await forward(only.text, table));
-			else await addMarkdownNodes(child, node.children, top, table, forward);
+			if (node.children.length === 1 && only.type === 'text') child.set_value(await translated(only));
+			else await addMarkdownNodes(child, node.children, top, table, forward, contexts);
 		}
 	}
 }
@@ -1227,47 +1332,74 @@ export function wrapNemeth(math) {
 	return tokenStrings[tokens.NEMETHSTART] + before + math + after + tokenStrings[tokens.NEMETHSTOP];
 }
 
-// brailleTextOf() for a paragraph, with its headings laid out on their own lines.
+// brailleTextOf() for a paragraph, with its headings and list laid out on their own lines.
 function paragraphBrailleOf(node) {
-	const headings = node.children.filter((child) => child.token === tokens.HEADING);
-	if (headings.length === 0) return brailleTextOf(node);
-	const parts = headings.map((h) => layoutHeading(h.children.map(brailleTextOf).join(''), h.level));
-	const body = node.children.slice(headings.length).map(brailleTextOf).join('');
+	const parts = [];
+	let body = '';
+	for (const child of node.children) {
+		if (child.token === tokens.HEADING) {
+			parts.push(layoutHeading(child.children.map(brailleTextOf).join(''), child.level));
+		} else if (child.token === tokens.LIST) {
+			const depth = Math.max(...child.children.map((item) => item.level)) + 1;
+			for (const item of child.children) {
+				const content = item.children.map(brailleTextOf).join('').replace(/\s*\n\s*/g, ' ');
+				parts.push(layoutItem(content, { kind: child.kind, level: item.level, number: item.number }, depth));
+			}
+		} else body += brailleTextOf(child);
+	}
+	if (parts.length === 0) return body;
 	return (body === '' ? parts : [...parts, body]).join('\n');
 }
 
-// A heading that braille can't show as one (see headings.js) is kept as ordinary text, and
-// the paragraph flagged.
-function checkImportedHeadings(paraNode, linesAreParagraphs) {
-	let shown = [];
+// What a paragraph's headings and list are, for comparing.
+const layoutOf = (paraNode) =>
+	paraNode.children
+		.map((child) => {
+			if (child.token === tokens.HEADING) return `h${child.level}`;
+			if (child.token === tokens.LIST) return `${child.kind}:${child.children.map((item) => item.level).join('')}`;
+			return '';
+		})
+		.join(' ')
+		.trim();
+
+// Headings and lists that braille can't show as such (see headings.js and lists.js) are kept
+// as ordinary text, and the paragraph flagged.
+function checkImportedLayout(paraNode, linesAreParagraphs) {
 	if (!linesAreParagraphs) {
 		try {
-			shown = findHeadings(paragraphBrailleOf(paraNode).split('\n'));
+			const read = lex(paragraphBrailleOf(paraNode), { trailingHeadings: true }).children;
+			if (read.length === 1 && layoutOf(read[0]) === layoutOf(paraNode)) return;
 		} catch {
-			shown = [];
+			// laid out below as ordinary text
 		}
 	}
-	const headings = paraNode.children.filter((child) => child.token === tokens.HEADING);
-	if (shown.length === headings.length && shown.every((h, i) => h.level === headings[i].level)) return;
 	const children = [];
-	paraNode.children.forEach((child) => {
-		const inner = child.token === tokens.HEADING ? child.children : [child];
-		for (const element of inner) {
-			element.parent = paraNode;
-			children.push(element);
-		}
-		if (child.token === tokens.HEADING && child !== paraNode.children[paraNode.children.length - 1]) {
-			const space = new Element(tokens.STRING, paraNode);
-			space.value = ' ';
-			children.push(space);
-		}
+	const adopt = (element) => {
+		element.parent = paraNode;
+		children.push(element);
+	};
+	const addText = (text) => {
+		const element = new Element(tokens.STRING, paraNode);
+		element.value = text;
+		children.push(element);
+	};
+	paraNode.children.forEach((child, i) => {
+		if (i > 0) addText(' ');
+		if (child.token === tokens.HEADING) child.children.forEach(adopt);
+		else if (child.token === tokens.LIST) {
+			child.children.forEach((item, n) => {
+				// the bullet or number stays as text, so nothing is lost
+				addText(`${n > 0 ? ' ' : ''}${child.kind === 'bullet' ? '_4' : numberSign(item.number)} `);
+				item.children.forEach(adopt);
+			});
+		} else adopt(child);
 	});
 	paraNode.children = children;
 	flagUnsupported(
 		paraNode,
 		linesAreParagraphs
-			? 'Headings are not written in braille when each line is a paragraph — shown as ordinary text.'
-			: "This heading can't be shown as one in braille (a level 2 or 3 heading needs short text and a paragraph after it) — shown as ordinary text."
+			? 'Headings and lists are not written in braille when each line is a paragraph — shown as ordinary text.'
+			: "This heading or list can't be shown as one in braille — shown as ordinary text."
 	);
 }
 
@@ -1281,6 +1413,60 @@ function unwrappedBrailleTextOf(node) {
 	if (node.token === tokens.PARA || node.token === tokens.EQUATION) return inner;
 	const { open, close } = passageMarkers(node.token);
 	return open + inner + close;
+}
+
+// Markdown allows blank lines between a list's items; braille doesn't, so such items are
+// brought together. Comments (which Pandoc writes between adjacent lists) are dropped.
+function joinLooseLists(chunks) {
+	const marker = (chunk) => /^ *([-*+](?= )|\d+[.)](?= ))/.exec(chunk)?.[1];
+	const result = [];
+	let previous = null; // the marker of the list that the last chunk is part of
+	let fenced = false; // a code block's lines are kept just as they are
+	for (const chunk of chunks) {
+		const inCode = fenced;
+		if ((chunk.match(/^(?:```|~~~)/gm)?.length ?? 0) % 2) fenced = !fenced;
+		if (inCode) {
+			previous = null;
+			result.push(chunk);
+			continue;
+		}
+		if (/^\s*<!--[\s\S]*?-->\s*$/.test(chunk)) {
+			previous = null;
+			continue;
+		}
+		const own = marker(chunk);
+		const nested = /^ +[-*+] /.test(chunk);
+		if (previous && own && (nested || /\d/.test(own) === /\d/.test(previous))) {
+			result[result.length - 1] += `\n${chunk}`;
+		} else {
+			result.push(chunk);
+			previous = own ?? null;
+		}
+	}
+	return result;
+}
+
+// The list that a paragraph of imported Markdown is, if it is one braille can show.
+function importedList(body) {
+	try {
+		return parseListParagraph(body, 'markdown');
+	} catch {
+		return null; // translated as it stands, and flagged
+	}
+}
+
+async function addMarkdownList(paraNode, list, table, forward) {
+	const element = paraNode.push(tokens.LIST);
+	element.kind = list.kind;
+	for (const [i, { level, text }] of list.items.entries()) {
+		const item = element.push(tokens.ITEM);
+		item.level = level;
+		if (list.kind === 'number') item.number = i + 1;
+		// an item's wrapped lines are one line of text
+		const joined = text.replace(/\s*\n\s*/g, ' ');
+		const nodes = parseMarkdownProse(joined, { mathRe: MARKDOWN_MATH_AT_RE, strict: false });
+		await addMarkdownNodes(item, nodes, paraNode, table, forward);
+	}
 }
 
 /**
@@ -1315,18 +1501,29 @@ export async function fromMarkdown(text, { table = defaultTable, translateForwar
 	// source isn't).
 	const chunks = normalized.split(/\n{2,}/).filter((chunk) => chunk.trim() !== '');
 
-	for (const { text: paraSource } of joinHeadings(splitAtHeadings(chunks, 'markdown'), 'markdown')) {
+	let fenced = false;
+	let inList = false;
+	for (const { text: paraSource } of joinHeadings(splitAtHeadings(joinLooseLists(chunks), 'markdown'), 'markdown')) {
 		const paraNode = parseTree.push(tokens.PARA);
 		paraNode.importedSource = paraSource;
 		const { headings, body } = peelHeadings(paraSource);
+		const list = fenced ? null : importedList(body);
+		if ((paraSource.match(/^(?:```|~~~)/gm)?.length ?? 0) % 2) fenced = !fenced;
+		// an indented paragraph after a list is more of its last item, which braille lists
+		// can't hold
+		if (inList && !list && /^ {1,3}\S/.test(paraSource)) {
+			flagUnsupported(paraNode, 'A second paragraph in a list item is written as a paragraph of its own.');
+		}
+		inList = Boolean(list);
 		for (const { level, text } of headings) {
 			const heading = paraNode.push(tokens.HEADING);
 			heading.level = level;
 			const nodes = parseMarkdownProse(text, { mathRe: MARKDOWN_MATH_AT_RE, strict: false });
 			await addMarkdownNodes(heading, nodes, paraNode, table, translateFwd);
 		}
-		if (body.trim() !== '') await buildParaFromMarkdown(paraNode, body, table, translateFwd);
-		if (headings.length > 0) checkImportedHeadings(paraNode, linesAreParagraphs);
+		if (list) await addMarkdownList(paraNode, list, table, translateFwd);
+		else if (body.trim() !== '') await buildParaFromMarkdown(paraNode, body, table, translateFwd);
+		if (headings.length > 0 || list) checkImportedLayout(paraNode, linesAreParagraphs);
 		paraNode.check_for_equation();
 	}
 

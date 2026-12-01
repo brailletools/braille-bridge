@@ -27,6 +27,16 @@ const CHARACTER_COMMANDS = { textbackslash: '\\', textasciicircum: '^', textasci
 const ESCAPABLE = new Set(['{', '}', '$', '&', '#', '_', '%']);
 
 // (A `$$` left open is not an empty `$...$`.)
+// What LaTeX sets for these characters.
+const LIGATURES = [
+	['---', '\u2014'],
+	['--', '\u2013'],
+	['``', '\u201c'],
+	["''", '\u201d'],
+	['`', '\u2018'],
+	['~', ' ']
+];
+
 const MATH_RE = /\$\$([\s\S]*?)(?<!\\)\$\$|\$(?!\$)((?:\\[\s\S]|[^$\\])*)\$/y;
 
 function pushText(nodes, text) {
@@ -42,6 +52,7 @@ function pushText(nodes, text) {
  */
 export function parseLatexProse(latex) {
 	let at = 0;
+	let quoted = 0; // single quotations opened with ` and not yet closed
 
 	// Reads up to the end of the text, or up to the `}` closing the current group.
 	function group(inGroup, active) {
@@ -72,8 +83,15 @@ export function parseLatexProse(latex) {
 				continue;
 			}
 			if (ch !== '\\') {
-				pushText(nodes, ch);
-				at++;
+				let [typed, set] = LIGATURES.find(([typed]) => latex.startsWith(typed, at)) ?? [ch, ch];
+				if (typed === '`') quoted++;
+				// a ' is an apostrophe unless it closes a quotation
+				else if (ch === "'" && typed === ch && quoted > 0 && !/\p{L}/u.test(latex[at + 1] ?? '')) {
+					set = '\u2019';
+					quoted--;
+				}
+				pushText(nodes, set);
+				at += typed.length;
 				continue;
 			}
 
@@ -284,6 +302,13 @@ export function parseMarkdownProse(markdown, { mathRe = MARKDOWN_PANE_MATH_RE, s
 					canClose: !spaceBefore && (!markBefore || spaceAfter || markAfter)
 				});
 				at += run.length;
+				continue;
+			}
+			if (ch === '-' && text[at + 1] === '-') {
+				// as Pandoc reads them: an en dash and an em dash
+				const em = text[at + 2] === '-';
+				pushText(items, em ? '\u2014' : '\u2013');
+				at += em ? 3 : 2;
 				continue;
 			}
 			pushText(items, ch);

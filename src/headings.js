@@ -50,10 +50,13 @@ function isCentered(line) {
 /**
  * The headings at the start of one braille paragraph (the lines between blank lines).
  * @param {string[]} lines
+ * @param {{ trailing?: boolean }} [options] trailing: also accept cell-5 and cell-7 headings
+ *   with no text under them yet, for braille just written from a heading in print. Braille
+ *   being loaded isn't read that way, since a lone indented line could be anything.
  * @returns {{ level: number, from: number, to: number }[]} line ranges, `to` exclusive;
  *   empty if the paragraph holds none. Lines after the last one are ordinary text.
  */
-export function findHeadings(lines) {
+export function findHeadings(lines, { trailing = false } = {}) {
 	let start = 0;
 	while (start < lines.length && lines[start].trim() === '') start++;
 	let end = lines.length;
@@ -80,7 +83,8 @@ export function findHeadings(lines) {
 		headings.push({ level, from: start + at, to: start + to });
 		at = to;
 	}
-	if (headings.length === 0 || at === count) return [];
+	if (headings.length === 0) return [];
+	if (at === count) return trailing ? headings : [];
 	const body = block[at];
 	if (body.trim() === '' || !BODY_INDENTS.has(indentOf(body))) return [];
 	// A first line indented to cell 5 that runs on to the next is a paragraph with that

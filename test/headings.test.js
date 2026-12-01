@@ -132,6 +132,25 @@ async function editor(braille, format) {
 	return { doc, edit, apply };
 }
 
+// editor() without its comparison with a fresh load, which reads a heading that has no
+// text under it yet as ordinary text.
+async function unfinished(braille, format) {
+	const doc = await DualDocument.fromBraille(braille, options);
+	let pane = format === 'latex' ? doc.latexText : await doc.renderMarkdown();
+	const apply = async (from, to) => {
+		const at = pane.indexOf(from);
+		assert.notEqual(at, -1, `${JSON.stringify(from)} is in ${JSON.stringify(pane)}`);
+		pane = pane.slice(0, at) + to + pane.slice(at + from.length);
+		return format === 'latex' ? doc.applyLatexEdit(pane, at + to.length) : doc.applyMarkdownEdit(pane, at + to.length);
+	};
+	const edit = async (from, to) => {
+		const result = await apply(from, to);
+		assert.equal(result.nodeError, null);
+		return result.brailleText;
+	};
+	return { doc, apply, edit };
+}
+
 for (const format of ['latex', 'markdown']) {
 	const h = H[format];
 
@@ -166,12 +185,25 @@ for (const format of ['latex', 'markdown']) {
 		assert.equal(await edit('text', `text\n\n${h(1, 'fin')}`), `one\n\n${centered('two')}\n\nthree\n\n    new\ntext\n\n${centered('fin')}`);
 	});
 
-	test(`${format}: a level 2 heading needs text after it`, async () => {
-		const { edit, apply } = await editor('one', format);
+	test(`${format}: a level 2 or 3 heading is written before it has text under it`, async () => {
+		const { doc, apply, edit } = await unfinished('one', format);
 		const alone = await apply('one', `one\n\n${h(2, 'topic')}`);
-		assert.notEqual(alone.nodeError, null);
-		assert.equal(alone.brailleText, 'one');
-		assert.equal(await edit(h(2, 'topic'), `${h(2, 'topic')}\n\nbody`), 'one\n\n    topic\nbody');
+		assert.equal(alone.nodeError, null);
+		assert.equal(alone.brailleText, 'one\n\n    topic');
+		assert.deepEqual(doc.errors, []);
+		// it is still a heading to edit
+		assert.equal(await edit(h(2, 'topic'), h(2, 'theme')), 'one\n\n    theme');
+		assert.equal(await edit(h(2, 'theme'), `${h(2, 'theme')}\n\n${h(3, 'part')}`), 'one\n\n    theme\n      part');
+		assert.equal(await edit(h(3, 'part'), `${h(3, 'part')}\n\nbody`), 'one\n\n    theme\n      part\nbody');
+		const fresh = await DualDocument.fromBraille(doc.brailleText, options);
+		const shown = format === 'latex' ? fresh.latexText : await fresh.renderMarkdown();
+		assert.ok(shown.includes(h(2, 'theme')) && shown.includes(h(3, 'part')), shown);
+	});
+
+	test(`${format}: a heading with no text under it can become ordinary text again`, async () => {
+		const { edit } = await unfinished('one', format);
+		assert.equal(await edit('one', `one\n\n${h(2, 'topic')}`), 'one\n\n    topic');
+		assert.equal(await edit(h(2, 'topic'), 'topic'), 'one\n\ntopic');
 	});
 
 	test(`${format}: a heading that can't be written is reported`, async () => {
@@ -223,14 +255,24 @@ test('heading attributes written by Pandoc are not part of the heading', async (
 });
 
 test('Markdown headings that braille cannot show are kept as text and flagged', async () => {
-	for (const markdown of ['## Alone', '## Sentence4\n\ntext', '#### Four', '# $x$']) {
+	for (const markdown of ['## Sentence4\n\ntext', '#### Four', '# $x$']) {
 		const doc = await DualDocument.fromMarkdown(markdown, options);
 		assert.equal(doc.errors.length, 1, markdown);
 		assert.doesNotMatch(doc.latexText, /section\*/, markdown);
-		assert.match(doc.brailleText, /Alone|Sentence4 text|Four|X/, markdown);
+		assert.match(doc.brailleText, /Sentence4 text|Four|X/, markdown);
 		const fresh = await DualDocument.fromBraille(doc.brailleText, options);
 		assert.doesNotMatch(fresh.latexText, /section\*/);
 	}
+});
+
+test('a Markdown heading with no text under it is imported as a heading', async () => {
+	const doc = await DualDocument.fromMarkdown('intro\n\n## Next\n\n### Part', options);
+	assert.deepEqual(doc.errors, []);
+	assert.equal(doc.brailleText, 'intro\n\n    Next\n      Part');
+	assert.match(doc.latexText, /subsection\*\{next\}/i);
+	// loaded from braille, indented lines with nothing under them are ordinary text
+	const fresh = await DualDocument.fromBraille(doc.brailleText, options);
+	assert.doesNotMatch(fresh.latexText, /section\*/);
 });
 
 test('a # in a code block or in ordinary text is not a heading', async () => {

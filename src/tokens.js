@@ -10,5 +10,7 @@ export const tokens = {
 	UNDERLINE: 'UNDERLINE',
 	STRING: 'STRING',
 	HEADING: 'HEADING',
+	LIST: 'LIST',
+	ITEM: 'ITEM',
 	PARA: 'PARA'
 };

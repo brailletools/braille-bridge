@@ -20,9 +20,18 @@ import {
 	LINE_PARAGRAPH_SEPARATOR
 } from './processFile.js';
 import { latex_to_nemeth, nemeth_display_lines, nemeth_to_latex } from './brailleMap.js';
+import { translateInContext, lacksCharacter, STAND_IN } from './context.js';
 import { nemethDisplayChunkLines } from './nemeth/blocks.js';
 import { parseLatexProse, parseMarkdownProse } from './printMarkup.js';
-import { splitAtHeadings, joinHeadings, peelHeadings } from './printBlocks.js';
+import {
+	splitAtHeadings,
+	joinHeadings,
+	peelHeadings,
+	headingsOf,
+	latexListRanges,
+	parseListParagraph
+} from './printBlocks.js';
+import { findList, layoutItem } from './lists.js';
 import { findHeadings, layoutHeading } from './headings.js';
 
 const BLOCK = 'BLOCK'; // a Nemeth block spanning several lines
@@ -30,6 +39,7 @@ const HEADING = 'HEADING'; // followed by its level
 const isHeading = (span) => span.type.startsWith(HEADING);
 // (U+2800 is the blank braille cell, which a back-translator may leave in print.)
 const SPACE = /[ \t\r\n\u2800]/;
+const UNSUPPORTED_LIST = "This list can't be written in braille as typed.";
 const UNSUPPORTED_FORMATTING =
 	"This paragraph's formatting can't be kept when editing it here; edit it in braille.";
 
@@ -45,6 +55,8 @@ export function stripTrailingBlankLines(s) {
 // end. Headings also divide paragraphs, as `format` writes them (see printBlocks.js).
 export function splitPrintParagraphs(slice, displayGap, format) {
 	const displays = [...slice.matchAll(/(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$/g)].map((m) => [m.index, m.index + m[0].length]);
+	// nor do the blank lines inside a LaTeX list end its paragraph
+	if (format === 'latex') displays.push(...latexListRanges(slice));
 	const paragraphs = [];
 	let start = 0;
 	// The gap takes only whole blank lines, so the next paragraph keeps its indentation.
@@ -249,9 +261,9 @@ function addMath(text, start, end, path, add) {
 }
 
 // Scans a paragraph heading by heading, as lex() reads it. Returns its trailing space.
-function scanBlocks(text, start, end, atoms, separator) {
+function scanBlocks(text, start, end, atoms, separator, trailing) {
 	const lines = text.slice(start, end).split('\n');
-	const headings = separator === LINE_PARAGRAPH_SEPARATOR ? [] : findHeadings(lines);
+	const headings = separator === LINE_PARAGRAPH_SEPARATOR ? [] : findHeadings(lines, { trailing });
 	const offsets = [start];
 	for (const line of lines) offsets.push(offsets[offsets.length - 1] + line.length + 1);
 	let from = start;
@@ -267,13 +279,14 @@ function scanBlocks(text, start, end, atoms, separator) {
 	return scanParagraph(text, from, end, atoms, [], space);
 }
 
-function scanBraille(braille, separator) {
+// `trailing`: the region holds headings, which may have no text under them yet.
+function scanBraille(braille, separator, trailing) {
 	const text = normalizeAsciiBrailleAliases(braille);
 	const atoms = [];
 	const paragraphs = [];
 	for (const { start, end } of paragraphRanges(text, separator)) {
 		const first = atoms.length;
-		const trail = scanBlocks(text, start, end, atoms, separator);
+		const trail = scanBlocks(text, start, end, atoms, separator, trailing);
 		if (trail === null) return null;
 		if (atoms.length > first) paragraphs.push({ start, end, first, last: atoms.length - 1, trail });
 	}
@@ -522,6 +535,10 @@ const mathLines = (value) => {
 	return value.includes('\n') ? nemeth_display_lines(value).length : 1;
 };
 
+const holdsList = (element) => element.token === tokens.LIST || (element.children ?? []).some(holdsList);
+
+const holdsHeading = (element) => element.token === tokens.HEADING || (element.children ?? []).some(holdsHeading);
+
 const holdsBlock = (element) =>
 	(element.token === tokens.NEMETH && (element.value || '').includes('\n')) || element.children.some(holdsBlock);
 
@@ -547,14 +564,29 @@ export function treeShape(elements) {
 	return shape;
 }
 
-async function translateRun(atoms, table, forward) {
+// Translates atoms `from` to `to` (exclusive), which are words sharing their formatting.
+async function translateRun(next, from, to, table, forward) {
+	const atoms = next.slice(from, to);
 	const print = atoms.map((atom, i) => (i === 0 ? '' : atom.gap) + atom.text).join('');
+	// what the run is written against, without a space between
+	const beside = (i) => (next[i].kind === 'math' ? STAND_IN : next[i].text);
+	const left = from > 0 && gluedInPrint(next, from, -1) ? beside(from - 1) : '';
+	const right = to < next.length && gluedInPrint(next, to - 1, 1) ? beside(to) : '';
+	const split = print.split('\n');
 	const lines = [];
 	// line by line, so a line break never depends on how the translator treats a newline
-	for (const line of print.split('\n')) {
-		const braille = line === '' ? '' : await forward(line, table);
+	for (const [i, line] of split.entries()) {
+		const braille =
+			line === ''
+				? ''
+				: await translateInContext(line, i === 0 ? left : '', i === split.length - 1 ? right : '', (text) =>
+						forward(text, table)
+					);
 		// a translator that fails by returning nothing must not delete the text
 		if (line.trim() !== '' && braille.trim() === '') throw new Error(`Could not translate ${JSON.stringify(line)}.`);
+		if (lacksCharacter(line, braille)) {
+			throw new Error(`${JSON.stringify(line)} has a character with no braille in this table.`);
+		}
 		lines.push(braille);
 	}
 	return lines.join('\n');
@@ -583,7 +615,7 @@ async function buildPieces(next, match, table, forward) {
 			} else {
 				let end = i + 1;
 				while (end < run.atoms.length && !match[run.atoms[end].index]) end++;
-				const text = await translateRun(run.atoms.slice(i, end), table, forward);
+				const text = await translateRun(next, j, j + end - i, table, forward);
 				pieces.push({ from: j, to: j + end - i - 1, old: null, text });
 				i = end;
 			}
@@ -877,6 +909,16 @@ function blockIndicators(next, block) {
  */
 export async function mergePrintEdit(edit) {
 	const { braille, format, separator, displayGap, table, forward, nodes } = edit;
+	const isList = (paragraph) => parseListParagraph(paragraph.text, format) !== null;
+	// Retyping the first word of `*these words*` leaves `* ` there, which would begin a list.
+	if (format === 'markdown' && !nodes.some(holdsList) && /BOLD|ITALIC/.test(treeShape(nodes))) {
+		if (/^[ \t]*\*[ \t]/m.test(edit.newPrint)) {
+			throw new Error('Unfinished bold or italic: a * has no partner. (Write - to begin a list.)');
+		}
+	}
+	if (nodes.some(holdsList) || splitPrintParagraphs(edit.newPrint, displayGap, format).some(isList)) {
+		return await mergeListEdit(edit);
+	}
 	const newParagraphs = parsePrint(edit.newPrint, { format, separator, displayGap, closedMath: edit.closedMath });
 	// Part way through retyping emphasized words, the markers don't pair up: writing them
 	// into the braille as asterisks would lose the formatting.
@@ -900,7 +942,7 @@ export async function mergePrintEdit(edit) {
 		const rendered = oldParagraphs.map((p) => printShape(p.nodes, (node) => (node.body.trim() === '' ? 0 : 1))).join('');
 		if (rendered !== treeShape(nodes)) oldParagraphs = null;
 		oldParagraphs = oldParagraphs && oldParagraphs.filter((p) => p.atoms.length > 0);
-		scan = scanBraille(braille, separator);
+		scan = scanBraille(braille, separator, nodes.some(holdsHeading));
 		if (oldParagraphs && scan) old = align(oldParagraphs, scan);
 	} catch {
 		oldParagraphs = null;
@@ -936,8 +978,205 @@ export async function mergePrintEdit(edit) {
 		if (node) node.equations = piece.old ? 1 : mathLines(piece.math);
 	}
 	const expected = newParagraphs.map((paragraph) => printShape(paragraph.nodes, (node) => node.equations ?? 0)).join('');
-	if (treeShape(lex(result, { linesAreParagraphs: separator === LINE_PARAGRAPH_SEPARATOR }).children) !== expected) {
+	// a heading typed before its text is written all the same
+	const readBack = lex(result, {
+		linesAreParagraphs: separator === LINE_PARAGRAPH_SEPARATOR,
+		trailingHeadings: next.some(headingOf)
+	});
+	if (treeShape(readBack.children) !== expected) {
 		throw new Error('This formatting, or this order of headings and text, cannot be written in braille.');
 	}
 	return result;
+}
+
+// --- lists ---------------------------------------------------------------------------------
+//
+// A list is laid out item by item (see lists.js), so a region that holds one is edited
+// paragraph by paragraph: unchanged paragraphs and items keep their braille, and the text of
+// a changed item is merged like any other text and then set out again.
+
+// What two pieces of pane text have in common apart from spacing. (Indentation counts: it
+// nests a Markdown list's items.)
+const printKey = (text) =>
+	text
+		.split(/\r?\n/)
+		.map((line) => line.replace(/(?<=\S)[ \t]+/g, ' ').trimEnd())
+		.join('\n')
+		.trim();
+
+// Matches new entries to old ones: first those whose keys are the same, in order, then what
+// is left between two such matches, one for one. Returns `{ same, from }` for each new one.
+function pairUp(oldKeys, newKeys) {
+	const n = oldKeys.length;
+	const m = newKeys.length;
+	const length = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+	for (let i = n - 1; i >= 0; i--) {
+		for (let j = m - 1; j >= 0; j--) {
+			length[i][j] =
+				oldKeys[i] === newKeys[j] ? length[i + 1][j + 1] + 1 : Math.max(length[i + 1][j], length[i][j + 1]);
+		}
+	}
+	const result = new Array(m).fill(null);
+	let spare = []; // old entries since the last match
+	let waiting = []; // new ones
+	const settle = () => {
+		waiting.forEach((j, k) => (result[j] = k < spare.length ? { same: false, from: spare[k] } : null));
+		spare = [];
+		waiting = [];
+	};
+	for (let i = 0, j = 0; i < n || j < m; ) {
+		if (i < n && j < m && oldKeys[i] === newKeys[j]) {
+			settle();
+			result[j++] = { same: true, from: i++ };
+		} else if (j >= m || (i < n && length[i + 1][j] >= length[i][j + 1])) spare.push(i++);
+		else waiting.push(j++);
+	}
+	settle();
+	return result;
+}
+
+const MARKER_LINE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/m;
+
+async function mergeListEdit(edit) {
+	const { format, separator, displayGap, nodes } = edit;
+	const refuse = () => new Error("This list can't be edited here without changing its layout; edit it in braille.");
+	const filled = (paragraphs) => paragraphs.filter((paragraph) => paragraph.text.trim() !== '');
+	const typed = filled(splitPrintParagraphs(edit.newPrint, displayGap, format));
+	const printed = filled(splitPrintParagraphs(edit.oldPrint, displayGap, format));
+	const braille = normalizeAsciiBrailleAliases(edit.braille);
+	const ranges = paragraphRanges(braille, separator).filter(({ start, end }) => braille.slice(start, end).trim() !== '');
+	if (ranges.length !== printed.length) throw refuse();
+	const old = ranges.map(({ start, end }, i) => {
+		const element = lex(braille.slice(start, end), { linesAreParagraphs: separator === LINE_PARAGRAPH_SEPARATOR })
+			.children[0];
+		return { braille: edit.braille.slice(start, end), element, print: printed[i].text };
+	});
+
+	const pairs = pairUp(
+		old.map((paragraph) => printKey(paragraph.print)),
+		typed.map((paragraph) => printKey(paragraph.text))
+	);
+	const result = [];
+	for (const [i, paragraph] of typed.entries()) {
+		const pair = pairs[i];
+		const before = pair ? old[pair.from] : null;
+		if (pair?.same) {
+			result.push(before.braille);
+			continue;
+		}
+		const list = parseListParagraph(paragraph.text, format);
+		if (list) {
+			if (separator === LINE_PARAGRAPH_SEPARATOR) {
+				throw new Error('Lists are not written in braille when each line is a paragraph.');
+			}
+			result.push(await writeList(edit, list, paragraph.text, before));
+			continue;
+		}
+		// lines that still look like items, but no longer make a list
+		if (format === 'markdown' && nodes.some(holdsList) && MARKER_LINE.test(paragraph.text)) {
+			throw new Error('These lines no longer make a list: numbering starts at 1, with no blank lines between items.');
+		}
+		const plain = before && !holdsList(before.element) ? before : null;
+		result.push(
+			await mergePrintEdit({
+				...edit,
+				braille: plain?.braille ?? '',
+				oldPrint: plain?.print ?? '',
+				newPrint: paragraph.text,
+				nodes: plain ? [plain.element] : []
+			})
+		);
+	}
+	return result.join(separator);
+}
+
+// The braille for a paragraph that is now `list`, continuing the old paragraph `before`.
+async function writeList(edit, list, text, before) {
+	const { format } = edit;
+	const inline = (newPrint, was = { braille: '', print: '', nodes: [] }) =>
+		mergePrintEdit({
+			...edit,
+			braille: was.braille,
+			oldPrint: was.print,
+			newPrint,
+			nodes: was.nodes,
+			displayGap: false,
+			closedMath: edit.closedMath
+		});
+
+	const lines = before ? before.braille.split('\n') : [];
+	const normalized = lines.map(normalizeAsciiBrailleAliases);
+	const oldHeadings = before ? findHeadings(normalized) : [];
+	const body = oldHeadings.at(-1)?.to ?? 0;
+	const printedHeadings = before ? headingsOf(before.print, format) : [];
+	if (printedHeadings.length !== oldHeadings.length) throw new Error(UNSUPPORTED_LIST);
+
+	const result = [];
+	for (const heading of list.headings) {
+		const kept = printedHeadings.findIndex((was) => printKey(was.source) === printKey(heading.source));
+		result.push(
+			kept === -1
+				? layoutHeading(await inline(heading.text), heading.level)
+				: lines.slice(oldHeadings[kept].from, oldHeadings[kept].to).join('\n')
+		);
+	}
+
+	// the old list's items: their braille, their print and their elements
+	let items = [];
+	let oldDepth = 0;
+	const element = before?.element.children.find((child) => child.token === tokens.LIST);
+	if (element) {
+		const found = findList(normalized.slice(body));
+		const was = parseListParagraph(before.print, format);
+		if (!found || !was || was.items.length !== found.items.length || element.children.length !== found.items.length) {
+			throw new Error(UNSUPPORTED_LIST);
+		}
+		oldDepth = found.depth;
+		items = found.items.map((item, i) => ({
+			...item,
+			kind: found.kind,
+			lines: lines.slice(body + item.from, body + item.to),
+			print: was.items[i].text,
+			element: element.children[i]
+		}));
+	}
+	const key = (item) => `${item.level} ${printKey(item.text ?? item.print)}`;
+	const pairs = pairUp(items.map(key), list.items.map(key));
+	const depth = Math.max(...list.items.map((item) => item.level)) + 1;
+
+	for (const [i, item] of list.items.entries()) {
+		const place = { kind: list.kind, level: item.level, number: list.kind === 'number' ? i + 1 : undefined };
+		const pair = pairs[i];
+		const was = pair ? items[pair.from] : null;
+		// the old item's text, without the cells that lay it out
+		const content = was ? [was.lines[0].slice(was.prefix), ...was.lines.slice(1).map((l) => l.trim())].join('\n') : '';
+		if (pair?.same) {
+			const unmoved = was.kind === place.kind && was.number === place.number && oldDepth === depth;
+			// an item that stands where it did keeps every byte
+			result.push(unmoved ? was.lines.join('\n') : layoutItem(content, place, depth));
+			continue;
+		}
+		const merged = await inline(
+			item.text,
+			was ? { braille: content, print: was.print, nodes: was.element.children } : undefined
+		);
+		result.push(layoutItem(merged, place, depth));
+	}
+
+	// Read it back: the headings and items must be where the pane has them.
+	const written = result.join('\n');
+	const read = lex(written).children;
+	const shape = read[0].children
+		.map((child) => {
+			if (child.token === tokens.HEADING) return `h${child.level}`;
+			if (child.token === tokens.LIST) return `${child.kind}:${child.children.map((c) => c.level).join('')}`;
+			return 'text';
+		})
+		.join(' ');
+	const expected = [
+		...list.headings.map((heading) => `h${heading.level}`),
+		`${list.kind}:${list.items.map((item) => item.level).join('')}`
+	].join(' ');
+	if (read.length !== 1 || shape !== expected) throw new Error(UNSUPPORTED_LIST);
+	return written;
 }

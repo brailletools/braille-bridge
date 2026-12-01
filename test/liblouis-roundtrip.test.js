@@ -127,3 +127,29 @@ for (const format of ['latex', 'markdown']) {
 		assert.match(shown, /parts/);
 	});
 }
+
+for (const table of ['en-ueb-g1.ctb', 'en-ueb-g2.ctb']) {
+	for (const format of ['latex', 'markdown']) {
+		test(`liblouis ${table}, ${format}: lists from Markdown, edited from both sides`, { skip: missing }, async () => {
+			const opts = { ...options, table };
+			const source = '- apples, and **pears**.\n  - but: "in" the child\'s bag\n- last\n\n1. go!\n2. can it?';
+			const imported = await DualDocument.fromMarkdown(source, opts);
+			assert.deepEqual(imported.errors, []);
+			const doc = await DualDocument.fromBraille(imported.brailleText, opts);
+			const shown = await doc.renderMarkdown();
+			assert.match(shown, /^- apples, and \*\*pears\*\*\.\n  - but: .*\n- last\n\n1\. go!\n2\. can it\?/);
+			let pane = format === 'latex' ? await doc.renderLatex() : shown;
+			const before = doc.brailleText.split('\n');
+			for (const [from, to] of [['last', 'final'], ['apples', 'plums'], ['go!', 'come!']]) {
+				pane = pane.replace(from, to);
+				const result = await (format === 'latex' ? doc.applyLatexEdit(pane, 0) : doc.applyMarkdownEdit(pane, 0));
+				assert.equal(result.nodeError, null);
+			}
+			await doc.applyBrailleEdit(doc.brailleText.replace('_4 f', '_4 ^1f'), 0);
+			const lines = doc.brailleText.split('\n');
+			assert.equal(lines.length, before.length);
+			assert.deepEqual(lines.filter((line, i) => line === before[i]).length, before.length - 3);
+			assert.match(await doc.renderMarkdown(), /- \*\*final\*\*[\s\S]*1\. come!\n2\. can it\?/);
+		});
+	}
+}
