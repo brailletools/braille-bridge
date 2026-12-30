@@ -1,8 +1,12 @@
 name: Release
 
 # Runs when a version tag is pushed (git tag vX.Y.Z && git push origin vX.Y.Z).
-# It does not build or deploy anything -- it checks that the tag is a sane release
-# and then publishes a GitHub Release with generated notes. See RELEASING.md.
+# It checks that the tag is a sane release, publishes the package to npm, and
+# creates a GitHub Release with generated notes. See RELEASING.md.
+#
+# npm publishing uses trusted publishing (OIDC): no npm token is stored in this
+# repo. The package's npm settings must name this repo and this workflow file
+# (release.yml) as a trusted publisher, or the publish step fails.
 #
 # Tags are immutable (a tag ruleset blocks moving/deleting v* tags), and consumers
 # pin them (webeditor clones the tag named in braille-bridge.version), so a bad tag
@@ -14,6 +18,7 @@ on:
 
 permissions:
   contents: write # create the GitHub Release
+  id-token: write # npm trusted publishing
 
 jobs:
   release:
@@ -22,6 +27,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # need main's history to check the tag is on it
+
+      # Trusted publishing needs npm 11.5.1 or later; Node 24 ships with it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
 
       - name: Validate tag
         run: |
@@ -48,10 +59,28 @@ jobs:
             exit 1
           fi
 
+      # A version that is already on npm is skipped, so re-running the
+      # workflow after a later step fails is safe.
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          npm --version
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm; skipping."
+          else
+            npm publish
+          fi
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; skipping."
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \

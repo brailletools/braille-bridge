@@ -7,14 +7,6 @@ Supports Nemeth math notation and UEB text via [liblouis](https://github.com/lib
 
 ## Install
 
-Not yet published to the npm registry. Until then, install directly from GitHub:
-
-```bash
-npm install github:brailletools/braille-bridge
-```
-
-Once published, the usual form will work:
-
 ```bash
 npm install @brailletools/braille-bridge
 ```
