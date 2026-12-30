@@ -24,12 +24,30 @@ so a tag always means the same code.
    ```
 
 3. The **Release** workflow validates the tag (format `vX.Y.Z`; matches `package.json`; the commit
-   is on `main`) and creates a GitHub Release with generated notes. If validation fails, the
-   workflow run says why.
+   is on `main`), publishes the package to npm, and creates a GitHub Release with generated notes.
+   If validation fails, the workflow run says why. A version that's already on npm is skipped, so
+   re-running the workflow is safe.
 
 Tags are protected: `v*` tags can be created but **never moved or deleted**. If a tag turns out to
 be wrong, don't try to fix it — publish the next patch version. (If you truly must remove one, an
 admin has to temporarily disable the tag ruleset in Settings → Rules.)
+
+## npm trusted publishing
+
+The workflow publishes with npm's trusted publishing: GitHub proves to npm which repo and
+workflow is publishing, so no npm token is stored here and no 2FA prompt is needed. npm also
+attaches a provenance statement linking each version to the workflow run that built it.
+
+npm only allows a trusted publisher on a package that already exists, so the first version
+(0.6.1) was published by hand, and then trusted publishing was set up once by an owner of the
+`@brailletools` npm org:
+
+```bash
+npm trust github @brailletools/braille-bridge --repo brailletools/braille-bridge --file release.yml --allow-publish
+```
+
+(or on npmjs.com: package → Settings → Trusted Publisher → GitHub Actions). If the workflow
+file is ever renamed, update the trusted publisher to match, or publishing will fail.
 
 ## Rolling a release out to webeditor
 
