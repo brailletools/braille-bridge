@@ -8,9 +8,9 @@ name: Release
 # repo. The package's npm settings must name this repo and this workflow file
 # (release.yml) as a trusted publisher, or the publish step fails.
 #
-# Tags are immutable (a tag ruleset blocks moving/deleting v* tags), and consumers
-# pin them (webeditor clones the tag named in braille-bridge.version), so a bad tag
-# can't be quietly fixed afterwards -- hence validating before publishing.
+# Tags are immutable (a tag ruleset blocks moving/deleting v* tags), and npm
+# versions can't be republished, so a bad release can't be quietly fixed
+# afterwards -- hence validating before publishing.
 
 on:
   push:
