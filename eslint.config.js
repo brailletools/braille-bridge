@@ -13,7 +13,7 @@ export default [
         },
     },
     {
-        files: ['*.mjs', '*.cjs', 'bin/**/*.js'],
+        files: ['*.mjs', '*.cjs', 'bin/**/*.js', 'scripts/**/*.js'],
         languageOptions: {
             globals: { ...globals.node },
         },

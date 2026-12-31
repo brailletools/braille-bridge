@@ -1,8 +1,8 @@
 # Releasing braille-bridge
 
 `main` only changes through pull requests, and every release is a version tag on `main`.
-Other repos depend on those tags (webeditor clones the tag named in its `braille-bridge.version`),
-so a tag always means the same code.
+Pushing a tag publishes that version to npm, which is how other projects (including webeditor)
+get braille-bridge, so a tag and its npm version always mean the same code.
 
 ## Making a change
 
@@ -51,7 +51,15 @@ file is ever renamed, update the trusted publisher to match, or publishing will 
 
 ## Rolling a release out to webeditor
 
-webeditor doesn't pick up new braille-bridge releases by itself. In a webeditor PR, change
-`braille-bridge.version` to the new tag. CI clones that tag, so a pin to a tag that doesn't exist
-yet fails — **tag first, then bump the pin**. A weekly workflow in webeditor opens an issue when
-its pin is behind the latest tag.
+webeditor doesn't pick up new braille-bridge releases by itself. It pins an exact npm version in
+its `package.json`. Once the new version is on npm, in a webeditor PR run:
+
+```bash
+pnpm add @brailletools/braille-bridge@0.6.2 --save-exact
+```
+
+and commit `package.json` and `pnpm-lock.yaml`. A weekly workflow in webeditor opens an issue when
+its pin is behind npm's latest version.
+
+To try braille-bridge changes in webeditor before releasing them, run webeditor with
+`BRAILLE_BRIDGE_DIR=../braille-bridge pnpm dev` (see webeditor's README).

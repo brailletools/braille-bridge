@@ -3,8 +3,9 @@ import { ascii2Braille, braille2Ascii } from './braille.js';
 import { nemethToLatexDetailed } from './nemeth/toLatex.js';
 import { nemethDisplayChunks } from './nemeth/blocks.js';
 import { latexToNemeth } from './nemeth/toNemeth.js';
+import { UnsupportedLatexError } from './nemeth/latexParse.js';
 
-export { ascii2Braille, braille2Ascii };
+export { ascii2Braille, braille2Ascii, UnsupportedLatexError };
 
 /**
  * Converts a LaTeX math string to Nemeth Braille (ASCII) — the reverse direction of
@@ -15,7 +16,9 @@ export { ascii2Braille, braille2Ascii };
  * the braille pane, not just fail to update it.
  * @param {string} text - LaTeX math, no surrounding $ delimiters
  * @returns {string} ASCII Nemeth braille
- * @throws {Error} if text is not valid LaTeX or uses a construct that is not supported yet
+ * @throws {UnsupportedLatexError} if text is not valid LaTeX or uses a construct that is not
+ *   supported yet. Its message starts with `[latex_to_nemeth] Unsupported LaTeX:` and names the
+ *   construct. No braille is ever returned for input it cannot fully convert.
  */
 export function latex_to_nemeth(text) {
 	if (!text || text.trim() === '') return '';
@@ -24,7 +27,12 @@ export function latex_to_nemeth(text) {
 		// returned); a-z and A-Z are the same cells, and nemeth_to_latex accepts both.
 		return latexToNemeth(text).toUpperCase();
 	} catch (error) {
-		throw new Error(`[latex_to_nemeth] ${error.message}`);
+		// Keep the error's class (UnsupportedLatexError) so callers can test for it.
+		if (error instanceof Error) {
+			error.message = `[latex_to_nemeth] ${error.message}`;
+			throw error;
+		}
+		throw new Error(`[latex_to_nemeth] ${String(error)}`);
 	}
 }
 
