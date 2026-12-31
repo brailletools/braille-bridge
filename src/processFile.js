@@ -1470,6 +1470,79 @@ async function addMarkdownList(paraNode, list, table, forward) {
 }
 
 /**
+ * Translates print that is already split into text and math to braille: UEB for the text, Nemeth
+ * for the math, with the Nemeth switch indicators around each piece of math (`_% ... _:`).
+ *
+ * Each text segment is translated together with what it touches, as fromMarkdown() does, so
+ * contractions and punctuation next to the math come out as they would in running text. Unlike
+ * fromMarkdown(), nothing in a text segment is read as Markdown: `*`, `_`, `#` and `$` are just
+ * characters.
+ *
+ * Math it can't convert doesn't stop the rest: that segment's TeX source is written as text,
+ * between `$` signs, and reported in `problems`, so a caller can show the TeX instead or try
+ * another engine. A text character the table has no braille for is reported the same way.
+ *
+ * Needs configure() (the text goes through liblouis), unless `translateForward` is given.
+ *
+ * @param {Array<{type: 'text', value: string} | {type: 'math', value: string, format?: 'latex'}>} segments
+ *   in reading order. Math is LaTeX without `$` delimiters.
+ * @param {{ table?: string, math?: 'nemeth', translateForward?: (text: string, table: string) => Promise<string> }} [options]
+ *   table: liblouis table for the text, e.g. `en-ueb-g2.ctb` (contracted, the default) or
+ *   `en-ueb-g1.ctb` (uncontracted). math: the braille code for math; only `nemeth` so far.
+ * @returns {Promise<{braille: string, problems: Array<{index: number, message: string}>}>}
+ *   braille in braille ASCII (use ascii2Braille() for Unicode braille); `index` is the segment's
+ *   position in `segments`.
+ */
+export async function translateSegments(segments, { table = defaultTable, math = 'nemeth', translateForward: forward } = {}) {
+	if (!Array.isArray(segments)) throw new TypeError('translateSegments() takes an array of segments');
+	segments.forEach((segment, index) => {
+		if (!segment || (segment.type !== 'text' && segment.type !== 'math') || typeof segment.value !== 'string') {
+			throw new TypeError(`segment ${index} must be {type: 'text' | 'math', value: string}`);
+		}
+	});
+	if (math !== 'nemeth') throw new Error(`math: '${math}' is not supported yet; only 'nemeth' is`);
+	if (!forward) {
+		if (!liblouisReadyPromise) throw new Error('Call configure() before translateSegments(), or pass translateForward');
+		await liblouisReadyPromise;
+	}
+	const translateFwd = (text) => (forward || defaultLiblouisTranslateForward)(text, table);
+
+	// The shapes printContexts() reads: math is a stand-in word to the text beside it.
+	const nodes = segments.map((segment) =>
+		segment.type === 'text' ? { type: 'text', text: segment.value } : { type: 'math', body: segment.value }
+	);
+	const contexts = printContexts(nodes);
+	const problems = [];
+	const parts = [];
+	for (const [index, segment] of segments.entries()) {
+		const node = nodes[index];
+		if (segment.type === 'text') {
+			// spaces are the same in braille ASCII, and liblouis may drop a lone one
+			if (segment.value.trim() === '') {
+				parts.push(segment.value);
+				continue;
+			}
+			const [left, right] = contexts.get(node);
+			const braille = await translateInContext(segment.value, left, right, translateFwd);
+			if (lacksCharacter(segment.value, braille)) {
+				problems.push({ index, message: 'A character here has no braille in this table; its code is shown instead.' });
+			}
+			parts.push(braille);
+			continue;
+		}
+		const format = segment.format ?? 'latex';
+		try {
+			if (format !== 'latex') throw new Error(`math format '${format}' is not supported; only 'latex' is`);
+			parts.push(wrapNemeth(latex_to_nemeth(segment.value)));
+		} catch (error) {
+			problems.push({ index, message: error.message });
+			parts.push(await translateFwd(`$${segment.value}$`));
+		}
+	}
+	return { braille: parts.join(''), problems };
+}
+
+/**
  * Parses Markdown source into the same Element tree shape lex() builds from
  * braille, forward-translating recognized prose/bold/italic/math into
  * braille-ASCII as it goes (braille is still ground truth -- see the

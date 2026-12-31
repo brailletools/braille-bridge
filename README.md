@@ -282,9 +282,39 @@ or `en-ueb-g1.ctb` (uncontracted UEB). Any table in the liblouis build works. Wi
 `no-tables` build (see below) tables are fetched only when first used, so a reader who never
 asks for grade 1 never downloads it.
 
-This translates text only. There is no function yet that takes mixed text and math and returns
-braille with Nemeth switch indicators around the math; see
-[issue #52](https://github.com/brailletools/braille-bridge/issues/52).
+This translates text only. For text with math in it, use `translateSegments()`.
+
+### `translateSegments(segments, { table?, math?, translateForward? })`
+
+Translates print that is already split into text and math: UEB for the text, Nemeth for the math,
+with the Nemeth switch indicators (`_% ... _:`) around each piece of math. Requires `configure()`
+first, because the text goes through liblouis.
+
+```js
+const { braille, problems } = await translateSegments(
+  [
+    { type: 'text', value: 'The area is ' },
+    { type: 'math', value: '\\frac{a}{b}' }, // LaTeX, no $ delimiters
+    { type: 'text', value: ' square units.' }
+  ],
+  { table: 'en-ueb-g1.ctb' } // uncontracted; the default is en-ueb-g2.ctb (contracted)
+);
+// braille:  ',the area is _% ?A/B# _: square units4'   (braille ASCII; ascii2Braille() for Unicode)
+// problems: []
+```
+
+- **Text next to the math** is translated together with what it touches, so contractions and
+  punctuation beside the math come out as in running text (`squ>e` in grade 2, `_:4` for a full
+  stop after the math). The braille is the same as `fromMarkdown()` writes for the same sentence.
+- **Nothing in a text segment is read as Markdown**: `*`, `_`, `#` and `$` are just characters.
+- **Math it can't convert doesn't stop the rest.** That segment's TeX source is written as text
+  between `$` signs and listed in `problems` as `{ index, message }`, where `index` is the
+  segment's position, so you can show the TeX instead or try another engine for that formula. A
+  text character the table has no braille for is reported the same way.
+- `math` is the braille code for the math; only `'nemeth'` so far (UEB math is
+  [issue #46](https://github.com/brailletools/braille-bridge/issues/46)). A math segment can say
+  `format: 'latex'`, the only format so far.
+- Malformed `segments` (not an array, an unknown `type`, a missing `value`) throws a `TypeError`.
 
 ### `convertText(text, from, to, extraOptions?)`
 

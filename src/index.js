@@ -1,4 +1,4 @@
-export { configure, whenReady, fromMarkdown, lex, tokens, translateForward } from './processFile.js';
+export { configure, whenReady, fromMarkdown, lex, tokens, translateForward, translateSegments } from './processFile.js';
 export {
 	nemeth_to_latex,
 	nemeth_display_lines,
